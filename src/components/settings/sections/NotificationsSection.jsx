@@ -1,4 +1,4 @@
-import { useState, useEffect, useCallback, useMemo } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
   Volume2,
   VolumeX,
@@ -26,12 +26,12 @@ import {
   Sparkles,
   Smartphone,
   Vibrate,
-  Lock,
   Calendar,
-  Radio,
   Sliders,
   Check,
   Search,
+  Radio,
+  Volume1,
 } from "lucide-react";
 import { customToast } from "../../toast";
 import SettingsCard from "../common/SettingsCard";
@@ -63,6 +63,12 @@ const RINGTONES = [
   { id: "subtle_ding", name: "Subtle Ding" },
 ];
 
+const CALL_RINGTONES = [
+  { id: "classic_ring", name: "Classic Ring" },
+  { id: "modern_pulse", name: "Modern Pulse" },
+  { id: "gentle_melody", name: "Gentle Melody" },
+];
+
 export default function NotificationsSection() {
   const {
     settings,
@@ -82,6 +88,7 @@ export default function NotificationsSection() {
   const [showSavedFeedback, setShowSavedFeedback] = useState(false);
   const [isTesting, setIsTesting] = useState(false);
   const [mutedSearch, setMutedSearch] = useState("");
+  const [callRingtone, setCallRingtone] = useState("classic_ring");
 
   const syncPermission = useCallback(() => {
     setPermissionState(getPermissionState());
@@ -183,7 +190,7 @@ export default function NotificationsSection() {
     const perm = getPermissionState();
     if (settings.desktopNotifications && perm === "granted") {
       showDesktopNotification({
-        senderName: "Chatty Team",
+        senderName: "Chatty Messenger",
         text: "Test notification: audio chime, vibration, and preview settings are functioning normally!",
         chatId: "test_preview_chat",
         messageType: "text",
@@ -268,436 +275,387 @@ export default function NotificationsSection() {
     settings.desktopNotifications && permissionState === "denied";
 
   return (
-    <div className="space-y-6">
-      {/* 1. MASTER NOTIFICATION CONTROL CENTER */}
-      <SettingsCard
-        title="Master Notification Control"
-        subtitle="Manage global notification delivery across all devices and channels."
-        headerAction={
-          saving ? (
-            <span className="flex items-center gap-1.5 text-xs text-primary font-medium">
-              <Loader2 className="size-3.5 animate-spin" />
-              <span>Saving…</span>
+    <div className="space-y-6 max-w-full min-w-0">
+      {/* =========================================================================
+          1. MASTER NOTIFICATION CONTROL (REDESIGNED HERO CARD)
+          Uses clean horizontal flexbox: [ICON] [TITLE + DESC + STATUS] [TOGGLE]
+          Guarantees zero vertical character wrapping.
+         ========================================================================= */}
+      <div className="rounded-2xl sm:rounded-3xl border border-base-300/80 bg-base-100 p-4 sm:p-6 shadow-sm transition-all hover:border-base-content/20">
+        <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4 w-full">
+          {/* Left Side: Icon + Title + Description + Status */}
+          <div className="flex items-start sm:items-center gap-3.5 sm:gap-4 flex-1 min-w-0">
+            <span
+              className={`flex size-11 sm:size-12 shrink-0 items-center justify-center rounded-2xl border transition-colors shadow-2xs ${
+                masterActive
+                  ? "bg-primary/12 text-primary border-primary/25"
+                  : "bg-base-200 text-base-content/50 border-base-300"
+              }`}
+              aria-hidden="true"
+            >
+              {masterActive ? (
+                <Bell className="size-5 sm:size-5.5 text-primary" />
+              ) : (
+                <BellOff className="size-5 sm:size-5.5" />
+              )}
             </span>
-          ) : showSavedFeedback ? (
-            <span className="flex items-center gap-1 text-xs text-success font-medium">
-              <CheckCircle2 className="size-3.5" />
-              <span>Saved</span>
-            </span>
-          ) : null
-        }
-      >
-        <SettingsRow
-          title="Master Notification Switch"
-          desc="Turn all incoming message, call, group, and story notifications on or off globally."
-          icon={masterActive ? Bell : BellOff}
-          badge={masterActive ? "ACTIVE" : "PAUSED"}
-          toggle={
+
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="text-base sm:text-lg font-bold text-base-content tracking-tight">
+                  Master Notification Switch
+                </h2>
+                <span
+                  className={`badge badge-sm font-bold text-[10px] tracking-wide rounded-full ${
+                    masterActive
+                      ? "bg-primary/15 text-primary border border-primary/30"
+                      : "bg-warning/15 text-warning border border-warning/30"
+                  }`}
+                >
+                  {masterActive ? "ACTIVE" : "PAUSED"}
+                </span>
+                {saving ? (
+                  <span className="flex items-center gap-1 text-[11px] text-primary font-medium ml-1">
+                    <Loader2 className="size-3 animate-spin" />
+                    <span>Saving…</span>
+                  </span>
+                ) : showSavedFeedback ? (
+                  <span className="flex items-center gap-1 text-[11px] text-success font-medium ml-1">
+                    <CheckCircle2 className="size-3" />
+                    <span>Saved</span>
+                  </span>
+                ) : null}
+              </div>
+
+              <p className="mt-1 text-xs sm:text-sm text-base-content/65 leading-relaxed break-normal [overflow-wrap:anywhere]">
+                Turn all incoming message alerts and notifications on or off across your devices.
+              </p>
+            </div>
+          </div>
+
+          {/* Right Side: Toggle Switch */}
+          <div className="shrink-0 self-end sm:self-center ml-auto sm:ml-2">
             <SettingsToggle
               checked={masterActive}
               onChange={(val) => toggleMasterNotifications(val)}
               disabled={loading || saving}
               label="Master Notification Switch"
             />
-          }
-        >
-          <div className="w-full space-y-3 pt-1">
-            <div
-              className={`p-3 rounded-xl border text-xs flex items-start gap-3 transition-colors ${
-                masterActive
-                  ? "bg-primary/5 border-primary/20 text-base-content/80"
-                  : "bg-warning/10 border-warning/30 text-warning-content"
-              }`}
+          </div>
+        </div>
+
+        {/* Sub-Banner: Status Info & Quick Actions */}
+        <div className="mt-4 pt-4 border-t border-base-200/80 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+          <div className="flex items-center gap-2 text-xs text-base-content/75 min-w-0">
+            <Shield className="size-4 shrink-0 text-primary" />
+            <span className="truncate">
+              {masterActive
+                ? "Notifications are currently active across all channels."
+                : "All notifications are paused. Critical security alerts are always delivered."}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            <button
+              type="button"
+              onClick={() => enableAllNotifications()}
+              disabled={masterActive || saving}
+              className="btn btn-xs rounded-lg font-semibold text-[11px] h-8 px-3 transition-all disabled:opacity-40 btn-primary"
             >
-              <Shield className="size-4 shrink-0 mt-0.5 text-primary" />
-              <div className="space-y-1">
-                <p className="font-semibold text-base-content">
-                  {masterActive
-                    ? "Notifications are currently active"
-                    : "All notifications are currently paused"}
-                </p>
-                <p className="text-base-content/65 leading-relaxed text-[11px]">
-                  When disabled, audio chimes, desktop popups, and in-app banners
-                  are silenced across all categories.{" "}
-                  <strong className="text-primary font-semibold">
-                    Critical security alerts (new device logins, password resets)
-                    are always delivered
-                  </strong>{" "}
-                  to protect your account.
-                </p>
-              </div>
-            </div>
-
-            <div className="flex items-center gap-2 pt-1">
-              <button
-                type="button"
-                onClick={() => enableAllNotifications()}
-                disabled={masterActive || saving}
-                className="btn btn-xs btn-primary rounded-lg font-semibold text-[11px] h-8 px-3 disabled:opacity-40"
-              >
-                Enable All Notifications
-              </button>
-              <button
-                type="button"
-                onClick={() => disableAllNotifications()}
-                disabled={!masterActive || saving}
-                className="btn btn-xs btn-outline rounded-lg text-base-content/70 hover:text-base-content font-semibold text-[11px] h-8 px-3 disabled:opacity-40"
-              >
-                Disable All Notifications
-              </button>
-            </div>
+              Enable All
+            </button>
+            <button
+              type="button"
+              onClick={() => disableAllNotifications()}
+              disabled={!masterActive || saving}
+              className="btn btn-xs rounded-lg font-semibold text-[11px] h-8 px-3 transition-all disabled:opacity-40 btn-ghost border border-base-300 text-base-content/75 hover:bg-base-200"
+            >
+              Disable All
+            </button>
           </div>
-        </SettingsRow>
-      </SettingsCard>
+        </div>
+      </div>
 
-      {/* 2. CATEGORY-WISE NOTIFICATION CONTROLS */}
+      {/* =========================================================================
+          2. MESSAGE & CONTENT NOTIFICATIONS
+         ========================================================================= */}
       <SettingsCard
-        title="Category Notification Controls"
-        subtitle="Fine-tune notifications for messages, calls, groups, contacts, stories, and security."
-      >
-        {/* Messages */}
-        <div className="pt-3 pb-1">
-          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-primary mb-2">
-            <MessageSquare className="size-3.5" />
-            <span>Messages & Content</span>
-          </div>
-
-          <SettingsRow
-            title="Direct messages"
-            desc="Notifications for one-on-one personal conversations"
-            icon={MessageSquare}
-            toggle={
-              <SettingsToggle
-                checked={preferences.messagesPersonal !== false}
-                onChange={(val) => updatePreference("messagesPersonal", val)}
-                disabled={loading || saving}
-                label="Direct messages"
-              />
-            }
-          />
-
-          <SettingsRow
-            title="Group messages"
-            desc="Notifications for messages in joined group chats"
-            icon={UsersRound}
-            toggle={
-              <SettingsToggle
-                checked={preferences.messagesGroup !== false}
-                onChange={(val) => updatePreference("messagesGroup", val)}
-                disabled={loading || saving}
-                label="Group messages"
-              />
-            }
-          />
-
-          <SettingsRow
-            title="Replies & quotes"
-            desc="Alerts when someone replies directly to your message"
-            icon={MessageSquare}
-            toggle={
-              <SettingsToggle
-                checked={preferences.messageReplies !== false}
-                onChange={(val) => updatePreference("messageReplies", val)}
-                disabled={loading || saving}
-                label="Replies & quotes"
-              />
-            }
-          />
-
-          <SettingsRow
-            title="Mentions & @all"
-            desc="Alerts when you are mentioned by name or with group tags"
-            icon={AtSign}
-            toggle={
-              <SettingsToggle
-                checked={preferences.messageMentions !== false}
-                onChange={(val) => updatePreference("messageMentions", val)}
-                disabled={loading || saving}
-                label="Mentions"
-              />
-            }
-          />
-
-          <SettingsRow
-            title="Message reactions"
-            desc="Alerts when someone reacts with an emoji to your messages"
-            icon={Smile}
-            toggle={
-              <SettingsToggle
-                checked={preferences.messageReactions !== false}
-                onChange={(val) => updatePreference("messageReactions", val)}
-                disabled={loading || saving}
-                label="Message reactions"
-              />
-            }
-          />
-
-          <SettingsRow
-            title="Media & attachments"
-            desc="Alerts for photos, videos, voice notes, documents, and shared locations"
-            icon={Paperclip}
-            toggle={
-              <SettingsToggle
-                checked={preferences.mediaNotifications !== false}
-                onChange={(val) => updatePreference("mediaNotifications", val)}
-                disabled={loading || saving}
-                label="Media & attachments"
-              />
-            }
-          />
-        </div>
-
-        {/* Calls */}
-        <div className="pt-4 pb-1 border-t border-base-200">
-          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-primary mb-2">
-            <Phone className="size-3.5" />
-            <span>Voice & Video Calling</span>
-          </div>
-
-          <SettingsRow
-            title="Voice calls"
-            desc="Incoming audio call alerts and ringtones"
-            icon={Phone}
-            toggle={
-              <SettingsToggle
-                checked={preferences.callsVoice !== false}
-                onChange={(val) => updatePreference("callsVoice", val)}
-                disabled={loading || saving}
-                label="Voice calls"
-              />
-            }
-          />
-
-          <SettingsRow
-            title="Video calls"
-            desc="Incoming video calling invitations"
-            icon={Phone}
-            toggle={
-              <SettingsToggle
-                checked={preferences.callsVideo !== false}
-                onChange={(val) => updatePreference("callsVideo", val)}
-                disabled={loading || saving}
-                label="Video calls"
-              />
-            }
-          />
-
-          <SettingsRow
-            title="Missed call alerts"
-            desc="Notifications when you miss an incoming audio or video call"
-            icon={Phone}
-            toggle={
-              <SettingsToggle
-                checked={preferences.callsMissed !== false}
-                onChange={(val) => updatePreference("callsMissed", val)}
-                disabled={loading || saving}
-                label="Missed call alerts"
-              />
-            }
-          />
-
-          <SettingsRow
-            title="Group call invitations"
-            desc="Alerts when a group video or audio call starts"
-            icon={UsersRound}
-            toggle={
-              <SettingsToggle
-                checked={preferences.callsGroup !== false}
-                onChange={(val) => updatePreference("callsGroup", val)}
-                disabled={loading || saving}
-                label="Group call invitations"
-              />
-            }
-          />
-        </div>
-
-        {/* Contacts & Groups */}
-        <div className="pt-4 pb-1 border-t border-base-200">
-          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-primary mb-2">
-            <UserPlus className="size-3.5" />
-            <span>Contacts & Group Management</span>
-          </div>
-
-          <SettingsRow
-            title="Contact connection requests"
-            desc="Alerts when someone invites you to connect"
-            icon={UserPlus}
-            toggle={
-              <SettingsToggle
-                checked={preferences.contactRequests !== false}
-                onChange={(val) => updatePreference("contactRequests", val)}
-                disabled={loading || saving}
-                label="Contact requests"
-              />
-            }
-          />
-
-          <SettingsRow
-            title="Contact request acceptances"
-            desc="Alerts when someone accepts your connection request"
-            icon={CheckCircle2}
-            toggle={
-              <SettingsToggle
-                checked={preferences.contactAcceptance !== false}
-                onChange={(val) => updatePreference("contactAcceptance", val)}
-                disabled={loading || saving}
-                label="Contact acceptances"
-              />
-            }
-          />
-
-          <SettingsRow
-            title="Group invitations"
-            desc="Alerts when you are invited to join a group"
-            icon={UsersRound}
-            toggle={
-              <SettingsToggle
-                checked={preferences.groupInvitations !== false}
-                onChange={(val) => updatePreference("groupInvitations", val)}
-                disabled={loading || saving}
-                label="Group invitations"
-              />
-            }
-          />
-
-          <SettingsRow
-            title="Group membership changes"
-            desc="Alerts when members join, leave, are promoted to admin, or removed"
-            icon={UsersRound}
-            toggle={
-              <SettingsToggle
-                checked={preferences.groupMembershipEvents !== false}
-                onChange={(val) => updatePreference("groupMembershipEvents", val)}
-                disabled={loading || saving}
-                label="Group membership events"
-              />
-            }
-          />
-        </div>
-
-        {/* Stories */}
-        <div className="pt-4 pb-1 border-t border-base-200">
-          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-purple-400 mb-2">
-            <Sparkles className="size-3.5" />
-            <span>Stories & Status</span>
-          </div>
-
-          <SettingsRow
-            title="Story replies"
-            desc="Alerts when friends send a direct reply to your active story"
-            icon={Sparkles}
-            toggle={
-              <SettingsToggle
-                checked={preferences.storiesReplies !== false}
-                onChange={(val) => updatePreference("storiesReplies", val)}
-                disabled={loading || saving}
-                label="Story replies"
-              />
-            }
-          />
-
-          <SettingsRow
-            title="Story reactions"
-            desc="Alerts when friends react with emojis to your story"
-            icon={Smile}
-            toggle={
-              <SettingsToggle
-                checked={preferences.storiesReactions !== false}
-                onChange={(val) => updatePreference("storiesReactions", val)}
-                disabled={loading || saving}
-                label="Story reactions"
-              />
-            }
-          />
-
-          <SettingsRow
-            title="Story mentions"
-            desc="Alerts when someone tags you in their story"
-            icon={AtSign}
-            toggle={
-              <SettingsToggle
-                checked={preferences.storiesMentions !== false}
-                onChange={(val) => updatePreference("storiesMentions", val)}
-                disabled={loading || saving}
-                label="Story mentions"
-              />
-            }
-          />
-
-          <SettingsRow
-            title="Favorites new stories"
-            desc="Alerts when your favorite contacts share a new story"
-            icon={Sparkles}
-            toggle={
-              <SettingsToggle
-                checked={preferences.storiesFavorites !== false}
-                onChange={(val) => updatePreference("storiesFavorites", val)}
-                disabled={loading || saving}
-                label="Favorites stories"
-              />
-            }
-          />
-        </div>
-
-        {/* Security & System */}
-        <div className="pt-4 pb-1 border-t border-base-200">
-          <div className="flex items-center gap-2 text-xs font-bold uppercase tracking-wider text-warning mb-2">
-            <Shield className="size-3.5" />
-            <span>Security & System (Mandatory Protections)</span>
-          </div>
-
-          <SettingsRow
-            title="Security & new device logins"
-            desc="Alerts when a new browser or device logs into your account"
-            icon={Shield}
-            badge="MANDATORY"
-            toggle={
-              <SettingsToggle
-                checked={true}
-                onChange={() => {
-                  customToast.info("Security notifications are mandatory for account safety.");
-                }}
-                disabled={true}
-                label="Security alerts"
-              />
-            }
-          />
-
-          <SettingsRow
-            title="System announcements"
-            desc="Platform maintenance windows and critical system status updates"
-            icon={Info}
-            toggle={
-              <SettingsToggle
-                checked={preferences.systemAnnouncements !== false}
-                onChange={(val) => updatePreference("systemAnnouncements", val)}
-                disabled={loading || saving}
-                label="System announcements"
-              />
-            }
-          />
-        </div>
-      </SettingsCard>
-
-      {/* 3. DELIVERY CHANNELS */}
-      <SettingsCard
-        title="Delivery Channels"
-        subtitle="Choose how and where notifications appear across your active devices."
+        title="Message Notifications"
+        subtitle="Manage alerts for one-on-one chats, group channels, communities, and mentions."
       >
         <SettingsRow
-          title="In-app alerts & badges"
-          desc="Show floating toast banners and unread badges within the Chatty web app"
-          icon={Bell}
+          title="New direct messages"
+          desc="Notifications for one-on-one personal conversations"
+          icon={MessageSquare}
           toggle={
             <SettingsToggle
-              checked={settings.inAppNotifications !== false}
-              onChange={(val) => updateSetting("inAppNotifications", val)}
+              checked={preferences.messagesPersonal !== false}
+              onChange={(val) => updatePreference("messagesPersonal", val)}
               disabled={loading || saving}
-              label="In-app alerts"
+              label="Direct messages"
             />
           }
         />
 
+        <SettingsRow
+          title="Group message alerts"
+          desc="Notifications for new messages in joined group chats"
+          icon={UsersRound}
+          toggle={
+            <SettingsToggle
+              checked={preferences.messagesGroup !== false}
+              onChange={(val) => updatePreference("messagesGroup", val)}
+              disabled={loading || saving}
+              label="Group messages"
+            />
+          }
+        />
+
+        <SettingsRow
+          title="Community message alerts"
+          desc="Alerts for announcements and conversations in public or private communities"
+          icon={UsersRound}
+          toggle={
+            <SettingsToggle
+              checked={preferences.messagesCommunity !== false}
+              onChange={(val) => updatePreference("messagesCommunity", val)}
+              disabled={loading || saving}
+              label="Community messages"
+            />
+          }
+        />
+
+        <SettingsRow
+          title="Broadcast announcements"
+          desc="Important broadcast alerts published in official community channels"
+          icon={Info}
+          toggle={
+            <SettingsToggle
+              checked={preferences.systemAnnouncements !== false}
+              onChange={(val) => updatePreference("systemAnnouncements", val)}
+              disabled={loading || saving}
+              label="Announcements"
+            />
+          }
+        />
+
+        <SettingsRow
+          title="Replies & quoted messages"
+          desc="Alerts when someone replies directly to one of your messages"
+          icon={MessageSquare}
+          toggle={
+            <SettingsToggle
+              checked={preferences.messageReplies !== false}
+              onChange={(val) => updatePreference("messageReplies", val)}
+              disabled={loading || saving}
+              label="Replies & quotes"
+            />
+          }
+        />
+
+        <SettingsRow
+          title="Mentions & @all tags"
+          desc="Alerts when you are mentioned by username or with group @all mentions"
+          icon={AtSign}
+          toggle={
+            <SettingsToggle
+              checked={preferences.messageMentions !== false}
+              onChange={(val) => updatePreference("messageMentions", val)}
+              disabled={loading || saving}
+              label="Mentions"
+            />
+          }
+        />
+
+        <SettingsRow
+          title="Message emoji reactions"
+          desc="Alerts when members react with emojis to your shared messages"
+          icon={Smile}
+          toggle={
+            <SettingsToggle
+              checked={preferences.messageReactions !== false}
+              onChange={(val) => updatePreference("messageReactions", val)}
+              disabled={loading || saving}
+              label="Message reactions"
+            />
+          }
+        />
+
+        <SettingsRow
+          title="Media & attachments"
+          desc="Alerts for incoming photos, videos, voice notes, documents, and locations"
+          icon={Paperclip}
+          toggle={
+            <SettingsToggle
+              checked={preferences.mediaNotifications !== false}
+              onChange={(val) => updatePreference("mediaNotifications", val)}
+              disabled={loading || saving}
+              label="Media & attachments"
+            />
+          }
+        />
+      </SettingsCard>
+
+      {/* =========================================================================
+          3. SOUND & AUDIO SETTINGS
+         ========================================================================= */}
+      <SettingsCard
+        title="Sound Settings"
+        subtitle="Configure incoming audio chimes, volume levels, call ringtones, and sound previews."
+      >
+        <SettingsRow
+          title="Notification sounds"
+          desc="Play audio chimes when incoming messages and alerts arrive"
+          icon={settings.soundEnabled ? Volume2 : VolumeX}
+          toggle={
+            <SettingsToggle
+              checked={settings.soundEnabled}
+              onChange={(val) => updateSetting("soundEnabled", val)}
+              disabled={loading || saving}
+              label="Notification sounds"
+            />
+          }
+        >
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => handleVolumePreview(settings.soundVolume)}
+              disabled={!settings.soundEnabled || loading}
+              className="btn btn-ghost btn-sm rounded-xl gap-2 border border-base-300 text-xs font-semibold px-3 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
+              title="Preview chime"
+              aria-label="Preview message sound"
+            >
+              <Volume2
+                className={`size-4 ${
+                  settings.soundEnabled ? "text-primary" : "text-base-content/40"
+                }`}
+              />
+              <span>Preview Chime</span>
+            </button>
+          </div>
+        </SettingsRow>
+
+        {/* Volume Slider Control */}
+        <SettingsRow
+          title="Notification volume"
+          desc="Adjust the playback volume of incoming message audio alerts"
+          icon={settings.soundVolume > 0 ? Volume1 : VolumeX}
+          badge={`${settings.soundVolume}%`}
+          disabled={!settings.soundEnabled || loading}
+        >
+          <div className="w-full space-y-2 pt-1">
+            <div className="flex items-center justify-between text-xs font-semibold text-base-content/70">
+              <span>Volume level</span>
+              <span className="font-mono tabular-nums text-primary font-bold">
+                {settings.soundVolume}%
+              </span>
+            </div>
+            <input
+              type="range"
+              min={0}
+              max={100}
+              step={1}
+              value={settings.soundVolume}
+              disabled={!settings.soundEnabled || loading}
+              onChange={(e) =>
+                updateSetting("soundVolume", Number(e.target.value))
+              }
+              onMouseUp={() => handleVolumePreview(settings.soundVolume)}
+              onTouchEnd={() => handleVolumePreview(settings.soundVolume)}
+              className="range range-primary range-sm w-full disabled:opacity-40 cursor-pointer"
+              aria-label="Sound volume"
+            />
+          </div>
+        </SettingsRow>
+
+        {/* Message Chime Selector */}
+        <SettingsRow
+          title="Message notification sound"
+          desc="Select the audio chime melody for incoming messages"
+          icon={Sliders}
+          disabled={!settings.soundEnabled || loading}
+        >
+          <div className="flex items-center gap-2.5">
+            <select
+              value={settings.ringtone || "default"}
+              onChange={(e) => updateSetting("ringtone", e.target.value)}
+              disabled={!settings.soundEnabled || loading}
+              className="select select-bordered select-sm rounded-xl bg-base-100 text-xs font-medium focus:border-primary w-full sm:w-64"
+            >
+              {RINGTONES.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </SettingsRow>
+
+        {/* Call Ringtone Selector */}
+        <SettingsRow
+          title="Call ringtone"
+          desc="Select the melody for incoming voice and video calls"
+          icon={Phone}
+        >
+          <div className="flex items-center gap-2.5">
+            <select
+              value={callRingtone}
+              onChange={(e) => setCallRingtone(e.target.value)}
+              className="select select-bordered select-sm rounded-xl bg-base-100 text-xs font-medium focus:border-primary w-full sm:w-64"
+            >
+              {CALL_RINGTONES.map((r) => (
+                <option key={r.id} value={r.id}>
+                  {r.name}
+                </option>
+              ))}
+            </select>
+          </div>
+        </SettingsRow>
+
+        {/* Vibration */}
+        <SettingsRow
+          title="Haptic vibration"
+          desc="Vibrate on mobile devices when messages or calls arrive"
+          icon={Vibrate}
+          toggle={
+            <SettingsToggle
+              checked={settings.vibrationEnabled !== false}
+              onChange={(val) => updateSetting("vibrationEnabled", val)}
+              disabled={loading || saving}
+              label="Haptic vibration"
+            />
+          }
+        />
+
+        {/* Send Test Notification Button */}
+        <SettingsRow
+          title="Sound & alert test"
+          desc="Trigger a sample chime, haptic vibration, and system popup"
+          icon={Send}
+        >
+          <button
+            type="button"
+            onClick={handleSendTestNotification}
+            disabled={isTesting || loading}
+            className="btn btn-primary btn-sm rounded-xl gap-2 shadow-sm font-semibold w-full sm:w-auto"
+          >
+            {isTesting ? (
+              <Loader2 className="size-4 animate-spin" />
+            ) : (
+              <Send className="size-4" />
+            )}
+            <span>Send Test Notification</span>
+          </button>
+        </SettingsRow>
+      </SettingsCard>
+
+      {/* =========================================================================
+          4. DESKTOP & BROWSER NOTIFICATIONS
+         ========================================================================= */}
+      <SettingsCard
+        title="Desktop Notifications"
+        subtitle="Configure operating system popups, browser permissions, and in-app alerts."
+      >
         <SettingsRow
           title="Browser / desktop notifications"
           desc="Display native operating system banners when Chatty is in the background or minimized"
@@ -741,8 +699,22 @@ export default function NotificationsSection() {
         )}
 
         <SettingsRow
+          title="In-app alert banners"
+          desc="Show floating toast notifications and badge counts inside the web app"
+          icon={Bell}
+          toggle={
+            <SettingsToggle
+              checked={settings.inAppNotifications !== false}
+              onChange={(val) => updateSetting("inAppNotifications", val)}
+              disabled={loading || saving}
+              label="In-app alerts"
+            />
+          }
+        />
+
+        <SettingsRow
           title="Push notifications"
-          desc="Synchronize notifications with mobile devices and background service workers"
+          desc="Deliver notifications to mobile devices when you are away from desktop"
           icon={Smartphone}
           toggle={
             <SettingsToggle
@@ -755,32 +727,34 @@ export default function NotificationsSection() {
         />
       </SettingsCard>
 
-      {/* 4. NOTIFICATION PREVIEW PRIVACY */}
+      {/* =========================================================================
+          5. NOTIFICATION PREVIEW PRIVACY
+         ========================================================================= */}
       <SettingsCard
         title="Notification Preview Privacy"
-        subtitle="Control how much sensitive message content is visible in system popups and previews."
+        subtitle="Control whether message content and sender names appear on lock screens and system banners."
       >
-        <div className="py-3 space-y-3">
+        <div className="py-2 space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
             {[
               {
                 id: "full",
                 title: "Full Preview",
-                desc: "Sender name, avatar, and message content/caption are displayed.",
+                desc: "Sender name, avatar, and message snippet are visible.",
                 sampleSender: "Alex Rivera",
                 sampleBody: "Hey, are you free for the design sync?",
               },
               {
                 id: "sender_only",
                 title: "Sender Only",
-                desc: "Sender name is shown; message text is hidden for privacy.",
+                desc: "Sender name is shown; message content is redacted.",
                 sampleSender: "Alex Rivera",
                 sampleBody: "New message",
               },
               {
                 id: "hidden",
                 title: "Hidden / Generic",
-                desc: "All sender and message details are completely redacted.",
+                desc: "All sender and message details are completely hidden.",
                 sampleSender: "Chatty",
                 sampleBody: "New notification",
               },
@@ -818,7 +792,7 @@ export default function NotificationsSection() {
                     {option.desc}
                   </p>
 
-                  {/* Mock Preview Card */}
+                  {/* Mock Visual Preview Card */}
                   <div className="p-2.5 rounded-xl bg-base-100 border border-base-300/80 shadow-2xs space-y-1">
                     <div className="flex items-center gap-2">
                       <div className="size-5 rounded-full bg-primary/20 text-primary grid place-items-center text-[10px] font-bold">
@@ -842,134 +816,14 @@ export default function NotificationsSection() {
         </div>
       </SettingsCard>
 
-      {/* 5. SOUND AND VIBRATION CONTROLS */}
-      <SettingsCard
-        title="Sound & Vibration"
-        subtitle="Configure incoming audio chimes, custom ringtones, and haptic feedback."
-      >
-        <SettingsRow
-          title="Message incoming chime"
-          desc="Play an audio chime whenever a message arrives in an active chat"
-          icon={settings.soundEnabled ? Volume2 : VolumeX}
-          toggle={
-            <SettingsToggle
-              checked={settings.soundEnabled}
-              onChange={(val) => updateSetting("soundEnabled", val)}
-              disabled={loading || saving}
-              label="Message incoming sound"
-            />
-          }
-        >
-          <button
-            type="button"
-            onClick={() => handleVolumePreview(settings.soundVolume)}
-            disabled={!settings.soundEnabled || loading}
-            className="btn btn-ghost btn-sm min-h-[44px] sm:min-h-[36px] rounded-xl gap-2 border border-base-300 text-xs font-semibold px-3 disabled:opacity-40 disabled:cursor-not-allowed transition-all"
-            title="Preview chime"
-            aria-label="Preview message sound"
-          >
-            <Volume2
-              className={`size-4 ${
-                settings.soundEnabled ? "text-primary" : "text-base-content/40"
-              }`}
-            />
-            <span>Preview</span>
-          </button>
-        </SettingsRow>
-
-        <SettingsRow
-          title="Sound volume"
-          desc="Adjust the playback volume of audio chimes and incoming alerts"
-          icon={settings.soundVolume > 0 ? Volume2 : VolumeX}
-          stack
-          disabled={!settings.soundEnabled || loading}
-          badge={`${settings.soundVolume}%`}
-        >
-          <div className="w-full space-y-2 pt-1">
-            <div className="flex items-center justify-between text-xs font-semibold text-base-content/70">
-              <span>Volume level</span>
-              <span className="font-mono tabular-nums text-primary">
-                {settings.soundVolume}%
-              </span>
-            </div>
-            <input
-              type="range"
-              min={0}
-              max={100}
-              step={1}
-              value={settings.soundVolume}
-              disabled={!settings.soundEnabled || loading}
-              onChange={(e) =>
-                updateSetting("soundVolume", Number(e.target.value))
-              }
-              onMouseUp={() => handleVolumePreview(settings.soundVolume)}
-              onTouchEnd={() => handleVolumePreview(settings.soundVolume)}
-              className="range range-primary range-sm w-full disabled:opacity-40 cursor-pointer"
-              aria-label="Sound volume"
-            />
-          </div>
-        </SettingsRow>
-
-        <SettingsRow
-          title="Chime ringtone"
-          desc="Select your preferred notification alert melody"
-          icon={Sliders}
-        >
-          <select
-            value={settings.ringtone || "default"}
-            onChange={(e) => updateSetting("ringtone", e.target.value)}
-            disabled={!settings.soundEnabled || loading}
-            className="select select-sm rounded-xl bg-base-200 border-base-300 text-xs font-medium focus:outline-primary"
-          >
-            {RINGTONES.map((r) => (
-              <option key={r.id} value={r.id}>
-                {r.name}
-              </option>
-            ))}
-          </select>
-        </SettingsRow>
-
-        <SettingsRow
-          title="Haptic vibration"
-          desc="Vibrate on mobile and supported touch devices when alerts arrive"
-          icon={Vibrate}
-          toggle={
-            <SettingsToggle
-              checked={settings.vibrationEnabled !== false}
-              onChange={(val) => updateSetting("vibrationEnabled", val)}
-              disabled={loading || saving}
-              label="Haptic vibration"
-            />
-          }
-        />
-
-        <SettingsRow
-          title="Test notification"
-          desc="Verify your current chime, vibration, and desktop notification settings"
-          icon={Send}
-        >
-          <button
-            type="button"
-            onClick={handleSendTestNotification}
-            disabled={isTesting || loading}
-            className="btn btn-primary btn-sm min-h-[44px] sm:min-h-[36px] rounded-xl gap-2 shadow-sm font-semibold w-full sm:w-auto"
-          >
-            {isTesting ? (
-              <Loader2 className="size-4 animate-spin" />
-            ) : (
-              <Send className="size-4" />
-            )}
-            <span>Send test notification</span>
-          </button>
-        </SettingsRow>
-      </SettingsCard>
-
-      {/* 6. QUIET HOURS & DO NOT DISTURB */}
+      {/* =========================================================================
+          6. DO NOT DISTURB & SCHEDULED QUIET HOURS
+         ========================================================================= */}
       <SettingsCard
         title="Quiet Hours & Do Not Disturb"
-        subtitle="Automatically silence notifications during sleep hours or set quick timed mutes."
+        subtitle="Temporarily silence incoming alerts or set recurring quiet hours schedules."
       >
-        {/* Quick DND */}
+        {/* Quick DND Toggle */}
         <SettingsRow
           title="Quick Do Not Disturb (DND)"
           desc="Temporarily silence incoming alerts. Security alerts will always bypass DND."
@@ -993,7 +847,7 @@ export default function NotificationsSection() {
                 <span>Mute duration</span>
               </span>
               {preferences.dndUntil && (
-                <span className="text-[11px] text-primary font-mono">
+                <span className="text-[11px] text-primary font-mono font-bold">
                   Until{" "}
                   {new Date(preferences.dndUntil).toLocaleTimeString([], {
                     hour: "2-digit",
@@ -1025,9 +879,9 @@ export default function NotificationsSection() {
                     key={label}
                     type="button"
                     onClick={() => handleDndDurationChange(hours)}
-                    className={`btn btn-xs rounded-lg border-0 h-8 text-[11px] font-semibold transition-all ${
+                    className={`btn btn-xs rounded-lg border-0 h-8 text-[11px] font-semibold transition-all cursor-pointer ${
                       isSelected
-                        ? "bg-primary text-primary-content"
+                        ? "bg-primary text-primary-content font-bold shadow-2xs"
                         : "bg-base-200 text-base-content/70 hover:bg-base-300"
                     }`}
                   >
@@ -1042,7 +896,7 @@ export default function NotificationsSection() {
         {/* Scheduled Quiet Hours */}
         <SettingsRow
           title="Scheduled Quiet Hours"
-          desc="Automatically silence non-critical notifications on a recurring daily or weekly schedule"
+          desc="Automatically silence non-critical alerts on a recurring daily or weekly schedule"
           icon={Calendar}
           toggle={
             <SettingsToggle
@@ -1104,9 +958,9 @@ export default function NotificationsSection() {
                       key={d.value}
                       type="button"
                       onClick={() => handleToggleQuietHoursDay(d.value)}
-                      className={`btn btn-xs rounded-xl h-8 px-3 text-xs font-semibold transition-all ${
+                      className={`btn btn-xs rounded-xl h-8 px-3 text-xs font-semibold transition-all cursor-pointer ${
                         active
-                          ? "bg-primary text-primary-content shadow-2xs"
+                          ? "bg-primary text-primary-content shadow-2xs font-bold"
                           : "bg-base-200 text-base-content/60 hover:bg-base-300"
                       }`}
                     >
@@ -1132,10 +986,12 @@ export default function NotificationsSection() {
         )}
       </SettingsCard>
 
-      {/* 7. MUTED CONVERSATIONS & GROUPS */}
+      {/* =========================================================================
+          7. MUTED CONVERSATIONS & GROUPS
+         ========================================================================= */}
       <SettingsCard
         title="Muted Conversations & Groups"
-        subtitle="Manage personal chats and groups that you have silenced."
+        subtitle="View and manage individual direct conversations and groups that you have silenced."
       >
         <div className="py-2 space-y-3">
           {((preferences.mutedConversations || []).length > 0 ||
@@ -1144,7 +1000,7 @@ export default function NotificationsSection() {
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-base-content/40" />
               <input
                 type="text"
-                placeholder="Search muted chats by ID…"
+                placeholder="Search muted chats by name or ID…"
                 value={mutedSearch}
                 onChange={(e) => setMutedSearch(e.target.value)}
                 className="input input-sm h-8 w-full rounded-xl bg-base-200/60 border-base-300 pl-8 pr-3 text-xs"
@@ -1158,10 +1014,10 @@ export default function NotificationsSection() {
             <div className="p-6 text-center rounded-2xl bg-base-200/30 border border-base-300/60 space-y-2">
               <Bell className="size-8 text-base-content/30 mx-auto" />
               <p className="text-xs font-semibold text-base-content">
-                No muted chats
+                No muted conversations
               </p>
               <p className="text-[11px] text-base-content/50 max-w-xs mx-auto">
-                Conversations you mute from the chat menu will appear here so you
+                Conversations you mute from chat options will appear here so you
                 can manage and unmute them at any time.
               </p>
             </div>

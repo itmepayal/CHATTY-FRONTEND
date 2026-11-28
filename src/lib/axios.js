@@ -42,6 +42,20 @@ axiosInstance.interceptors.response.use(
   async (error) => {
     const originalRequest = error.config;
 
+    if (
+      error.response?.status === 503 &&
+      error.response?.data?.code === "MAINTENANCE_MODE"
+    ) {
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("chatty:maintenance-mode", {
+            detail: { message: error.response.data.message },
+          }),
+        );
+      }
+      return Promise.reject(error);
+    }
+
     if (error.response?.status === 423) {
       let chatId = null;
       const matchMsg = error.config?.url?.match(/\/messages\/([a-f0-9]{24})/i);

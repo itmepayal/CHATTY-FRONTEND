@@ -10,7 +10,6 @@ import {
   AlertCircle,
   ShieldCheck,
 } from "lucide-react";
-import { customToast } from "../../components/toast";
 import {
   LazyMotion,
   domAnimation,
@@ -20,6 +19,7 @@ import {
 } from "framer-motion";
 
 import { useAuthStore } from "../../store/useAuthStore";
+import { resolvePostLoginDestination } from "../../admin/utils/postLoginRedirect";
 import InputField from "../../components/BaseForm/InputField";
 import { ChattyLogo } from "../../components/common/ChattyLogo";
 
@@ -52,8 +52,93 @@ const useIsDesktop = () =>
   );
 
 const TwoFactorGate = () => {
+  const navigate = useNavigate();
+  const [searchParams] = useSearchParams();
+  const redirect = searchParams.get("redirect");
   const challenge = useAuthStore((s) => s.twoFactorChallenge);
+  const enrollment = useAuthStore((s) => s.mfaEnrollmentChallenge);
+  const completeAdminMfaEnrollment = useAuthStore(
+    (s) => s.completeAdminMfaEnrollment,
+  );
+  const isVerifying = useAuthStore((s) => s.isVerifyingTwoFactor);
   const clear = useAuthStore((s) => s.clearTwoFactorChallenge);
+  const [enrollCode, setEnrollCode] = useState("");
+
+  if (enrollment) {
+    const handleEnroll = async (e) => {
+      e.preventDefault();
+      try {
+        const res = await completeAdminMfaEnrollment({ code: enrollCode.trim() });
+        if (res?.destination) {
+          navigate(
+            resolvePostLoginDestination(
+              useAuthStore.getState().authUser,
+              redirect,
+            ),
+            { replace: true },
+          );
+        }
+      } catch {
+        // toast displayed by store
+      }
+    };
+
+    return (
+      <div className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/50 backdrop-blur-xs">
+        <div className="max-w-md w-full rounded-2xl bg-base-100 border border-base-300 shadow-xl p-6 space-y-4">
+          <div className="text-center space-y-1">
+            <h3 className="text-lg font-bold">Mandatory Admin 2FA Setup</h3>
+            <p className="text-xs text-base-content/65">
+              Scan this QR code with your authenticator app and enter the
+              6-digit code to activate your session.
+            </p>
+          </div>
+          {enrollment.qrCodeDataUrl && (
+            <div className="flex justify-center">
+              <img
+                src={enrollment.qrCodeDataUrl}
+                alt="Admin MFA QR Code"
+                className="size-40 rounded-xl border border-base-300 bg-white p-2"
+              />
+            </div>
+          )}
+          <div className="rounded-xl bg-base-200 p-2.5 text-center">
+            <p className="text-[11px] text-base-content/60">Secret Key</p>
+            <p className="text-xs font-mono font-bold break-all">
+              {enrollment.secret}
+            </p>
+          </div>
+          <form onSubmit={handleEnroll} className="space-y-3">
+            <input
+              type="text"
+              required
+              value={enrollCode}
+              onChange={(e) => setEnrollCode(e.target.value)}
+              placeholder="000000"
+              className="input input-bordered w-full rounded-xl text-center tracking-widest font-mono"
+            />
+            <div className="flex gap-2">
+              <button
+                type="button"
+                onClick={clear}
+                className="btn btn-ghost flex-1 rounded-xl"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={isVerifying}
+                className="btn btn-primary flex-1 rounded-xl"
+              >
+                {isVerifying ? "Verifying..." : "Complete Setup"}
+              </button>
+            </div>
+          </form>
+        </div>
+      </div>
+    );
+  }
+
   if (!challenge) return null;
   return (
     <Suspense fallback={null}>
@@ -118,19 +203,19 @@ const LoginForm = () => {
     }
 
     try {
-      await login({
+      const result = await login({
         email: formData.email.trim(),
         password: formData.password,
       });
-      const safeRedirect =
-        redirect && redirect.startsWith("/") && !redirect.startsWith("//")
-          ? redirect
-          : "/chat";
-      navigate(safeRedirect, { replace: true });
+      if (result?.twoFactorRequired || result?.mfaEnrollmentRequired) {
+        return;
+      }
+      const user = useAuthStore.getState().authUser;
+      const dest = resolvePostLoginDestination(user, redirect);
+      navigate(dest, { replace: true });
     } catch (error) {
       console.error(error);
       shakeForm();
-      customToast.error("Login failed. Please try again.");
     }
   };
 

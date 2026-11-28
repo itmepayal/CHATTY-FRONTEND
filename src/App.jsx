@@ -19,6 +19,7 @@ import ResetPasswordPage from "./pages/auth/ResetPasswordPage";
 import LandingPage from "./pages/LandingPage";
 import UserProfileRoute from "./pages/UserProfileRoute";
 import SavedMessagesPage from "./pages/SavedMessagesPage";
+import AiStudioPage from "./pages/AiStudioPage";
 import { registerProtocolHandlerIfSupported } from "./utils/deepLink";
 
 import { useAuthStore } from "./store/useAuthStore";
@@ -46,21 +47,25 @@ import GiftAnimationOverlay from "./components/Chat/gift/GiftAnimationOverlay.js
 import AchievementUnlockModal from "./components/badges/AchievementUnlockModal.jsx";
 import { useBadgeStore } from "./store/useBadgeStore.js";
 import { useGiftStore } from "./store/useGiftStore.js";
+import { usePlatformConfigStore } from "./store/usePlatformConfigStore.js";
+import { Link } from "react-router-dom";
 import StoryViewerModal from "./components/stories/StoryViewerModal.jsx";
 import StoryCreatorModal from "./components/stories/StoryCreatorModal.jsx";
 import StoryViewersModal from "./components/stories/StoryViewersModal.jsx";
 import MyStoriesModal from "./components/stories/MyStoriesModal.jsx";
+import AdminRoutes from "./admin/routes/AdminRoutes";
+import { resolvePostLoginDestination } from "./admin/utils/postLoginRedirect";
 
 const AuthRedirect = () => {
   const [searchParams] = useSearchParams();
+  const authUser = useAuthStore((s) => s.authUser);
   const rawRedirect = searchParams.get("redirect");
-  // Validate safe internal redirect (must start with / and not //) to prevent open redirect vulnerabilities
-  const safeRedirect =
-    rawRedirect && rawRedirect.startsWith("/") && !rawRedirect.startsWith("//")
-      ? rawRedirect
-      : "/chat";
-
-  return <Navigate to={safeRedirect} replace />;
+  return (
+    <Navigate
+      to={resolvePostLoginDestination(authUser, rawRedirect)}
+      replace
+    />
+  );
 };
 
 const App = () => {
@@ -159,15 +164,72 @@ const App = () => {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
+  const isAdminRoute = pathname.startsWith("/admin");
   const isAppLocked = useAppLockStore((s) => s.isLocked && s.isConfigured);
+  const platformConfig = usePlatformConfigStore((s) => s.config);
+  const fetchPublicConfig = usePlatformConfigStore((s) => s.fetchPublicConfig);
   const showNavbar = pathname === "/" || pathname === "/landing";
 
-  if (isCheckingAuth && !authUser) {
+  useEffect(() => {
+    fetchPublicConfig();
+    const onMaint = (e) => {
+      usePlatformConfigStore
+        .getState()
+        .setMaintenanceFromResponse(e?.detail?.message);
+    };
+    window.addEventListener("chatty:maintenance-mode", onMaint);
+    return () => window.removeEventListener("chatty:maintenance-mode", onMaint);
+  }, [fetchPublicConfig]);
+
+  useEffect(() => {
+    if (!socket) return;
+    const onPlatformSettings = (payload) => {
+      usePlatformConfigStore.getState().applyPublicConfig(payload);
+    };
+    socket.on("platform:settings:updated", onPlatformSettings);
+    return () => {
+      socket.off("platform:settings:updated", onPlatformSettings);
+    };
+  }, [socket]);
+
+  if (isCheckingAuth && !authUser && !isAdminRoute) {
     return <ChattyLoader />;
   }
 
+  if (platformConfig.maintenanceMode && !isAdminRoute) {
+    return (
+      <div className="min-h-screen bg-base-200/50 text-base-content flex items-center justify-center p-4">
+        <div className="max-w-md w-full rounded-2xl bg-base-100 border border-base-300 shadow-xl p-6 sm:p-8 text-center space-y-4">
+          <div className="badge badge-warning badge-outline font-semibold">
+            Scheduled Maintenance
+          </div>
+          <h1 className="text-xl font-bold tracking-tight">
+            Chatty is temporarily offline for maintenance
+          </h1>
+          <p className="text-sm text-base-content/75 leading-relaxed">
+            {platformConfig.maintenanceMessage ||
+              "Chatty is undergoing scheduled maintenance. Please try again shortly."}
+          </p>
+          <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
+            <button
+              type="button"
+              onClick={fetchPublicConfig}
+              className="btn btn-sm btn-primary rounded-xl"
+            >
+              Retry Connection
+            </button>
+            <Link to="/admin/login" className="btn btn-sm btn-ghost rounded-xl">
+              Admin Recovery
+            </Link>
+          </div>
+        </div>
+        <CustomToastContainer position="top-right" />
+      </div>
+    );
+  }
+
   // Defensive DOM protection: If App Lock is active, render only the lock screen
-  if (authUser && isAppLocked) {
+  if (authUser && isAppLocked && !isAdminRoute) {
     return (
       <div className="min-h-screen bg-base-100 text-base-content">
         <AppLockScreen />
@@ -215,6 +277,16 @@ const App = () => {
           />
 
           <Route
+            path="/ai"
+            element={authUser ? <AiStudioPage /> : <Navigate to="/login" replace />}
+          />
+
+          <Route
+            path="/ai-studio"
+            element={<Navigate to="/ai" replace />}
+          />
+
+          <Route
             path="/profile"
             element={
               authUser ? <ProfilePage /> : <Navigate to="/login" replace />
@@ -249,6 +321,8 @@ const App = () => {
             }
           />
 
+          <Route path="/admin/*" element={<AdminRoutes />} />
+
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
 
@@ -256,7 +330,7 @@ const App = () => {
         <GiftAnimationOverlay />
         <AchievementUnlockModal />
 
-        {authUser && (
+        {authUser && !isAdminRoute && (
           <>
             {pathname !== "/chat" && <SlidingSidebar mobileOnly />}
             <LiveLocationSender />

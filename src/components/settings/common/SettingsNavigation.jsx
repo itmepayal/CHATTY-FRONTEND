@@ -1,4 +1,4 @@
-import { useRef, useEffect } from "react";
+import React, { useRef, useEffect } from "react";
 import { LayoutGroup, motion } from "framer-motion";
 import { SETTINGS_SPRING } from "./settingsTokens";
 
@@ -46,7 +46,7 @@ export default function SettingsNavigation({
         <div
           role="tablist"
           aria-label="Settings categories"
-          className="flex items-center gap-1 sm:gap-1.5 overflow-x-auto no-scrollbar scroll-smooth flex-nowrap min-w-full"
+          className="flex items-center gap-1 sm:gap-2 overflow-x-auto no-scrollbar scroll-smooth flex-nowrap w-full"
         >
           {sections.map(({ id, label, icon: Icon, badge }, index) => {
             const active = activeSection === id;
@@ -66,7 +66,7 @@ export default function SettingsNavigation({
                 onClick={() => onSelectSection(id)}
                 onKeyDown={(e) => onTabKeyDown(e, index)}
                 whileTap={{ scale: 0.96 }}
-                className={`group relative flex items-center justify-center gap-2 sm:gap-2.5 rounded-xl px-3 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-primary select-none min-h-[44px] flex-1 sm:flex-initial ${
+                className={`group relative flex items-center justify-center gap-2 sm:gap-2.5 rounded-xl px-3.5 sm:px-4 py-2 sm:py-2.5 text-xs sm:text-sm font-semibold whitespace-nowrap transition-colors shrink-0 focus-visible:outline-2 focus-visible:outline-primary select-none min-h-[44px] cursor-pointer ${
                   active
                     ? "text-primary font-bold"
                     : "text-base-content/70 hover:text-base-content hover:bg-base-200/60"
@@ -90,10 +90,10 @@ export default function SettingsNavigation({
                   <Icon className="size-3.5 sm:size-4" aria-hidden="true" />
                 </span>
 
-                <span className="relative z-10 truncate">{label}</span>
+                <span className="relative z-10 whitespace-nowrap select-none">{label}</span>
 
                 {badge && (
-                  <span className="relative z-10 badge badge-primary badge-xs scale-90 shrink-0">
+                  <span className="relative z-10 badge badge-primary badge-xs scale-90 shrink-0 font-bold">
                     {badge}
                   </span>
                 )}

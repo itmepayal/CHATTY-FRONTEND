@@ -249,6 +249,14 @@ export const SlidingSidebar = ({ mobileOnly = false }) => {
       active: location.pathname === "/saved",
       onClick: () => handleNav("/saved"),
     },
+    {
+      id: "ai-studio",
+      label: "AI Studio",
+      icon: Sparkles,
+      badge: 0,
+      active: location.pathname === "/ai" || location.pathname === "/ai-studio",
+      onClick: () => handleNav("/ai"),
+    },
   ];
 
   // PREFERENCES & SECURITY Navigation Items

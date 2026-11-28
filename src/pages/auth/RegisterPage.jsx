@@ -32,6 +32,7 @@ import {
 } from "framer-motion";
 
 import { useAuthStore } from "../../store/useAuthStore";
+import { usePlatformConfigStore } from "../../store/usePlatformConfigStore";
 import BaseInputField from "../../components/BaseForm/InputField";
 import { ChattyLogo } from "../../components/common/ChattyLogo";
 
@@ -349,6 +350,35 @@ const RegisterForm = () => {
       );
     }
   };
+
+  const registrationEnabled = usePlatformConfigStore(
+    (s) => s.config.registrationEnabled,
+  );
+  const fetchPublicConfig = usePlatformConfigStore((s) => s.fetchPublicConfig);
+
+  useEffect(() => {
+    fetchPublicConfig();
+  }, [fetchPublicConfig]);
+
+  if (registrationEnabled === false) {
+    return (
+      <div className="rounded-2xl border border-base-300 bg-base-100 p-6 sm:p-8 shadow-lg text-center space-y-4">
+        <div className="badge badge-warning badge-outline font-semibold">
+          Registration Closed
+        </div>
+        <h2 className="text-lg font-bold">Public user registration is disabled</h2>
+        <p className="text-xs sm:text-sm text-base-content/70 leading-relaxed">
+          New public signups are temporarily paused by platform administrators.
+          Existing users can continue signing in normally.
+        </p>
+        <div className="pt-1">
+          <Link to="/login" className="btn btn-primary btn-sm rounded-xl">
+            Go to Sign In
+          </Link>
+        </div>
+      </div>
+    );
+  }
 
   return (
     <m.form

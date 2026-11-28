@@ -1,0 +1,30 @@
+/* CHATTY Enterprise Admin Design System — built strictly on existing DaisyUI v5 theme tokens */
+
+.admin-shell-viewport {
+  height: 100vh;
+  height: 100dvh;
+}
+
+.admin-surface {
+  background-color: var(--color-base-100);
+  border: 1px solid color-mix(in oklab, var(--color-base-300) 88%, transparent);
+  border-radius: 1rem;
+  box-shadow:
+    0 1px 2px 0 color-mix(in oklab, var(--color-base-content) 4%, transparent),
+    0 1px 3px 0 color-mix(in oklab, var(--color-base-content) 3%, transparent);
+}
+
+.admin-surface-subtle {
+  background-color: color-mix(in oklab, var(--color-base-200) 55%, var(--color-base-100));
+  border: 1px solid color-mix(in oklab, var(--color-base-300) 80%, transparent);
+  border-radius: 0.875rem;
+}
+
+.admin-divider {
+  border-color: color-mix(in oklab, var(--color-base-300) 75%, transparent);
+}
+
+.admin-focus-ring:focus-visible {
+  outline: 2px solid color-mix(in oklab, var(--color-primary) 65%, transparent);
+  outline-offset: 2px;
+}

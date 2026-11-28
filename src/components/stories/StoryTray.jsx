@@ -2,11 +2,15 @@ import { useState, useEffect, useRef } from "react";
 import { Plus, ChevronLeft, ChevronRight, Sparkles, Layers } from "lucide-react";
 import { useStoryStore } from "../../store/useStoryStore.js";
 import { useAuthStore } from "../../store/useAuthStore.js";
+import { usePlatformConfigStore } from "../../store/usePlatformConfigStore.js";
 
 const DEFAULT_AVATAR = "/avatar.png";
 
 export const StoryTray = () => {
   const { authUser, socket } = useAuthStore();
+  const storiesEnabled = usePlatformConfigStore(
+    (s) => s.config.storiesEnabled !== false,
+  );
   const {
     feed,
     isLoading,
@@ -21,16 +25,26 @@ export const StoryTray = () => {
   const [showScrollBtns, setShowScrollBtns] = useState(false);
 
   useEffect(() => {
+    if (!storiesEnabled) return;
     fetchFeed();
-  }, [fetchFeed]);
+  }, [fetchFeed, storiesEnabled]);
 
   useEffect(() => {
-    if (!socket) return;
+    if (!socket || !storiesEnabled) return;
     const unsubscribe = subscribeToSocketEvents(socket);
     return () => {
       if (unsubscribe) unsubscribe();
     };
-  }, [socket, subscribeToSocketEvents]);
+  }, [socket, subscribeToSocketEvents, storiesEnabled]);
+
+  if (!storiesEnabled) {
+    return (
+      <div className="border-b border-base-300/80 bg-base-100 px-3 py-2 text-[11px] text-base-content/55 flex items-center justify-between">
+        <span>24h Stories</span>
+        <span className="badge badge-xs badge-ghost">Paused by Admin</span>
+      </div>
+    );
+  }
 
   const scroll = (direction) => {
     if (scrollRef.current) {

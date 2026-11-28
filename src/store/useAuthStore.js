@@ -11,6 +11,7 @@ import { useNotificationSettings } from "./useNotificationSettingsStore.js";
 import { initE2EE, clearE2EECache } from "../lib/e2ee.js";
 import { e2eeManager } from "../lib/e2ee/e2eeManager.js";
 import { SOCKET_URL } from "../config/env.config.js";
+import { resolvePostLoginDestination } from "../admin/utils/postLoginRedirect.ts";
 
 const extractUser = (res) => res?.data?.data?.user ?? res?.data?.data;
 
@@ -43,6 +44,7 @@ export const useAuthStore = create((set, get) => ({
   socket: null,
 
   twoFactorChallenge: null,
+  mfaEnrollmentChallenge: null,
   isVerifyingTwoFactor: false,
 
   checkAuth: async () => {
@@ -136,29 +138,43 @@ export const useAuthStore = create((set, get) => ({
       });
 
       const resData = res?.data?.data;
+      if (resData?.mfaEnrollmentRequired) {
+        set({
+          mfaEnrollmentChallenge: {
+            enrollmentToken: resData.enrollmentToken,
+            qrCodeDataUrl: resData.qrCodeDataUrl,
+            secret: resData.secret,
+            email: data.email,
+          },
+          twoFactorChallenge: null,
+        });
+        return { mfaEnrollmentRequired: true };
+      }
+
       if (resData?.twoFactorRequired) {
         set({
           twoFactorChallenge: {
             challengeToken: resData.challengeToken,
             email: data.email,
           },
+          mfaEnrollmentChallenge: null,
         });
-        return;
+        return { twoFactorRequired: true };
       }
 
       const user = extractUser(res) || res?.data?.data?.user;
       if (!user) throw new Error("Invalid response from server.");
-      set({ authUser: user, twoFactorChallenge: null });
+      set({ authUser: user, twoFactorChallenge: null, mfaEnrollmentChallenge: null });
       seedPrefs(user);
       toast.success("Account login successful. Welcome aboard!");
       get().connectSocket();
       const uid = user?._id ?? user?.id;
       if (uid) {
-        console.log("[E2EE] login: initializing encryption for user", uid);
-        initE2EE(uid)
-          .then((s) => console.log("[E2EE] login: status ->", s))
-          .catch((e) => console.error("[E2EE] login: init error:", e?.message));
+        initE2EE(uid).catch((e) =>
+          console.error("[E2EE] login: init error:", e?.message),
+        );
       }
+      return { destination: resolvePostLoginDestination(resData?.account || user) };
     } catch (error) {
       console.error("Login error:", error);
       const message =
@@ -166,6 +182,7 @@ export const useAuthStore = create((set, get) => ({
         error?.message ||
         "Login failed. Please try again.";
       toast.error(message);
+      throw error;
     } finally {
       set({ isLoggingIn: false });
     }
@@ -175,7 +192,7 @@ export const useAuthStore = create((set, get) => ({
     const { twoFactorChallenge } = get();
     if (!twoFactorChallenge?.challengeToken) {
       toast.error("No active 2FA challenge. Please log in again.");
-      return;
+      return null;
     }
     set({ isVerifyingTwoFactor: true });
     try {
@@ -188,7 +205,8 @@ export const useAuthStore = create((set, get) => ({
         },
         { withCredentials: true },
       );
-      const user = extractUser(res) || res?.data?.data?.user;
+      const resData = res?.data?.data;
+      const user = extractUser(res) || resData?.user;
       if (!user) throw new Error("Invalid server response.");
       set({ authUser: user, twoFactorChallenge: null });
       seedPrefs(user);
@@ -196,13 +214,11 @@ export const useAuthStore = create((set, get) => ({
       get().connectSocket();
       const uid = user?._id ?? user?.id;
       if (uid) {
-        console.log("[E2EE] 2FA login: initializing encryption for user", uid);
-        initE2EE(uid)
-          .then((s) => console.log("[E2EE] 2FA login: status ->", s))
-          .catch((e) =>
-            console.error("[E2EE] 2FA login: init error:", e?.message),
-          );
+        initE2EE(uid).catch((e) =>
+          console.error("[E2EE] 2FA login: init error:", e?.message),
+        );
       }
+      return { destination: resolvePostLoginDestination(resData?.account || user) };
     } catch (error) {
       const message =
         error?.response?.data?.message ||
@@ -214,7 +230,43 @@ export const useAuthStore = create((set, get) => ({
     }
   },
 
-  clearTwoFactorChallenge: () => set({ twoFactorChallenge: null }),
+  completeAdminMfaEnrollment: async ({ code }) => {
+    const { mfaEnrollmentChallenge } = get();
+    if (!mfaEnrollmentChallenge?.enrollmentToken) {
+      toast.error("No active MFA enrollment session. Please log in again.");
+      return null;
+    }
+    set({ isVerifyingTwoFactor: true });
+    try {
+      const res = await axiosInstance.post(
+        "/auth/2fa/enroll-admin-mfa",
+        {
+          enrollmentToken: mfaEnrollmentChallenge.enrollmentToken,
+          code,
+        },
+        { withCredentials: true },
+      );
+      const resData = res?.data?.data;
+      const user = extractUser(res) || resData?.user;
+      if (!user) throw new Error("Invalid server response.");
+      set({ authUser: user, mfaEnrollmentChallenge: null });
+      seedPrefs(user);
+      toast.success("Mandatory admin 2FA enrolled and signed in.");
+      get().connectSocket();
+      return { destination: resolvePostLoginDestination(resData?.account || user) };
+    } catch (error) {
+      const message =
+        error?.response?.data?.message ||
+        "MFA enrollment verification failed.";
+      toast.error(message);
+      throw error;
+    } finally {
+      set({ isVerifyingTwoFactor: false });
+    }
+  },
+
+  clearTwoFactorChallenge: () =>
+    set({ twoFactorChallenge: null, mfaEnrollmentChallenge: null }),
 
   logout: async () => {
     try {
