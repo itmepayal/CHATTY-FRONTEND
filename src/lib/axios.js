@@ -46,12 +46,29 @@ axiosInstance.interceptors.response.use(
       error.response?.status === 503 &&
       error.response?.data?.code === "MAINTENANCE_MODE"
     ) {
-      if (typeof window !== "undefined") {
+      if (
+        typeof window !== "undefined" &&
+        !window.location.pathname.startsWith("/admin")
+      ) {
         window.dispatchEvent(
           new CustomEvent("chatty:maintenance-mode", {
-            detail: { message: error.response.data.message },
+            detail: {
+              message: error.response.data.message,
+              maintenanceEndAt: error.response.data.maintenanceEndAt ?? null,
+            },
           }),
         );
+      }
+      return Promise.reject(error);
+    }
+
+    if (
+      error.response?.status === 403 &&
+      (error.response?.data?.code === "REGISTRATION_CLOSED" ||
+        error.response?.data?.code === "REGISTRATION_DISABLED")
+    ) {
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("chatty:registration-disabled"));
       }
       return Promise.reject(error);
     }

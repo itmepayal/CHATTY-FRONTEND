@@ -592,6 +592,17 @@ export const useAuthStore = create((set, get) => ({
       console.log("socket error:", err.message, err.description, err.context);
       set({ isSocketConnected: false });
 
+      if (err.message?.includes("MAINTENANCE_MODE")) {
+        socket.disconnect();
+        import("./usePlatformConfigStore.js")
+          .then(({ usePlatformConfigStore }) =>
+            usePlatformConfigStore.getState().fetchPublicConfig({ force: true }),
+          )
+          .catch(() => {});
+        window.dispatchEvent(new CustomEvent("chatty:maintenance-mode"));
+        return;
+      }
+
       const isSessionRevoked =
         err.message?.includes("Session revoked") ||
         err.message?.includes("Invalid session") ||
@@ -754,6 +765,11 @@ export const useAuthStore = create((set, get) => ({
     socket.on("settings:notifications:updated", handleNotificationsUpdate);
     socket.on("connect", () => {
       useNotificationSettings.getState().loadSettings();
+      import("./usePlatformConfigStore.js")
+        .then(({ usePlatformConfigStore }) => {
+          usePlatformConfigStore.getState().fetchPublicConfig({ force: true });
+        })
+        .catch(() => {});
     });
 
     socket.on("relationsUpdated", ({ blockedUsers, favorites }) => {

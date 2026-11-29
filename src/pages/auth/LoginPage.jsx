@@ -22,6 +22,9 @@ import { useAuthStore } from "../../store/useAuthStore";
 import { resolvePostLoginDestination } from "../../admin/utils/postLoginRedirect";
 import InputField from "../../components/BaseForm/InputField";
 import { ChattyLogo } from "../../components/common/ChattyLogo";
+import { RegistrationStatusWarning } from "../../components/common/RegistrationStatusWarning";
+import { RegistrationLink } from "../../components/common/RegistrationLink";
+import { useRegistrationState } from "../../hooks/useRegistrationState";
 
 const AuthImagePatter = lazy(() => import("../../components/AuthImagePatter"));
 const TwoFactorLoginModal = lazy(() =>
@@ -324,6 +327,7 @@ const LoginPage = () => {
   const redirect = searchParams.get("redirect");
   const reduceMotion = useReducedMotion();
   const isDesktop = useIsDesktop();
+  const registrationState = useRegistrationState();
 
   return (
     <LazyMotion features={domAnimation}>
@@ -361,21 +365,38 @@ const LoginPage = () => {
               </p>
             </div>
 
+            <RegistrationStatusWarning />
+
+            {registrationState === "closed" && (
+              <div
+                role="status"
+                className="flex items-start gap-2.5 rounded-xl border border-warning/35 bg-warning/10 px-4 py-3 text-xs sm:text-sm text-base-content"
+              >
+                <AlertCircle className="size-4 text-warning shrink-0 mt-0.5" />
+                <span>
+                  New user registration is currently disabled. Existing users
+                  can continue signing in below.
+                </span>
+              </div>
+            )}
+
             <LoginForm />
 
-            <p className="text-center text-sm text-base-content/60">
-              Don&apos;t have an account?{" "}
-              <Link
-                to={
-                  redirect
-                    ? `/register?redirect=${encodeURIComponent(redirect)}`
-                    : "/register"
-                }
-                className={`link link-primary rounded-sm font-medium ${FOCUS}`}
-              >
-                Sign Up
-              </Link>
-            </p>
+            {registrationState === "open" && (
+              <p className="text-center text-sm text-base-content/60">
+                Don&apos;t have an account?{" "}
+                <RegistrationLink
+                  to={
+                    redirect
+                      ? `/register?redirect=${encodeURIComponent(redirect)}`
+                      : "/register"
+                  }
+                  className={`link link-primary rounded-sm font-medium ${FOCUS}`}
+                >
+                  Sign Up
+                </RegistrationLink>
+              </p>
+            )}
           </m.div>
         </div>
 

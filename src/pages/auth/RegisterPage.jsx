@@ -23,6 +23,7 @@ import {
   AtSign,
 } from "lucide-react";
 import { customToast } from "../../components/toast";
+import { RegistrationStatusWarning } from "../../components/common/RegistrationStatusWarning";
 import {
   LazyMotion,
   domAnimation,
@@ -344,41 +345,19 @@ const RegisterForm = () => {
     } catch (error) {
       console.error(error);
       shakeForm();
-      customToast.error(
+      const errCode = error?.response?.data?.code;
+      const backendMessage =
         error?.response?.data?.message ||
-          "Couldn't create your account. Check your details and try again.",
-      );
+        "Couldn't create your account. Check your details and try again.";
+      customToast.error(backendMessage);
+      if (
+        error?.response?.status === 403 &&
+        (errCode === "REGISTRATION_DISABLED" || errCode === "REGISTRATION_CLOSED")
+      ) {
+        usePlatformConfigStore.getState().setRegistrationDisabledFromResponse();
+      }
     }
   };
-
-  const registrationEnabled = usePlatformConfigStore(
-    (s) => s.config.registrationEnabled,
-  );
-  const fetchPublicConfig = usePlatformConfigStore((s) => s.fetchPublicConfig);
-
-  useEffect(() => {
-    fetchPublicConfig();
-  }, [fetchPublicConfig]);
-
-  if (registrationEnabled === false) {
-    return (
-      <div className="rounded-2xl border border-base-300 bg-base-100 p-6 sm:p-8 shadow-lg text-center space-y-4">
-        <div className="badge badge-warning badge-outline font-semibold">
-          Registration Closed
-        </div>
-        <h2 className="text-lg font-bold">Public user registration is disabled</h2>
-        <p className="text-xs sm:text-sm text-base-content/70 leading-relaxed">
-          New public signups are temporarily paused by platform administrators.
-          Existing users can continue signing in normally.
-        </p>
-        <div className="pt-1">
-          <Link to="/login" className="btn btn-primary btn-sm rounded-xl">
-            Go to Sign In
-          </Link>
-        </div>
-      </div>
-    );
-  }
 
   return (
     <m.form
@@ -388,6 +367,7 @@ const RegisterForm = () => {
       aria-busy={isSigninUp}
       className="space-y-5 rounded-2xl border border-base-300 bg-base-100 p-5 shadow-lg sm:p-8"
     >
+      <RegistrationStatusWarning compact />
       <AvatarPicker file={avatar} onFile={setAvatar} />
 
       <InputField
@@ -485,6 +465,12 @@ const RegisterPage = () => {
   const redirect = searchParams.get("redirect");
   const reduceMotion = useReducedMotion();
   const isDesktop = useIsDesktop();
+  const platformStatus = usePlatformConfigStore((s) => s.status);
+  const registrationEnabled = usePlatformConfigStore(
+    (s) => s.config.registrationEnabled,
+  );
+  const showRegisterHeader =
+    platformStatus === "ready" && registrationEnabled === true;
 
   return (
     <LazyMotion features={domAnimation}>
@@ -512,29 +498,35 @@ const RegisterPage = () => {
                 <ChattyLogo className="size-9" />
               </div>
 
-              <h1 className="mt-1 text-3xl font-bold tracking-tight">
-                Create your account
-              </h1>
-              <p className="text-base-content/60">
-                Join Chatty and start talking. It's free.
-              </p>
+              {showRegisterHeader && (
+                <>
+                  <h1 className="mt-1 text-3xl font-bold tracking-tight">
+                    Create your account
+                  </h1>
+                  <p className="text-base-content/60">
+                    Join Chatty and start talking. It&apos;s free.
+                  </p>
+                </>
+              )}
             </header>
 
             <RegisterForm />
 
-            <p className="text-center text-sm text-base-content/60">
-              Already have an account?{" "}
-              <Link
-                to={
-                  redirect
-                    ? `/login?redirect=${encodeURIComponent(redirect)}`
-                    : "/login"
-                }
-                className="link link-primary font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary"
-              >
-                Sign in
-              </Link>
-            </p>
+            {showRegisterHeader && (
+              <p className="text-center text-sm text-base-content/60">
+                Already have an account?{" "}
+                <Link
+                  to={
+                    redirect
+                      ? `/login?redirect=${encodeURIComponent(redirect)}`
+                      : "/login"
+                  }
+                  className="link link-primary font-medium outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                >
+                  Sign in
+                </Link>
+              </p>
+            )}
           </m.div>
         </div>
 

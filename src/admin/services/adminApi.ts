@@ -849,7 +849,9 @@ export const adminApi = {
   },
 
   async getPublicSettings() {
-    const res = await axiosInstance.get("/admin/settings/public");
+    const res = await axiosInstance.get("/settings/public", {
+      params: { _t: Date.now() },
+    });
     return unwrap<Record<string, any>>(res);
   },
 

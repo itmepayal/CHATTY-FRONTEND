@@ -39,6 +39,7 @@ export const useAdminSocket = () => {
 
     const token = getStoredAdminToken();
     const sock = io(`${SOCKET_URL}/admin`, {
+      forceNew: true,
       withCredentials: true,
       transports: ["websocket", "polling"],
       auth: token ? { token } : undefined,

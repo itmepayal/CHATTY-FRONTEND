@@ -28,8 +28,33 @@ import {
 } from "./landingData";
 import { BtnPrimary } from "./LandingPrimitives";
 import { ProductPreview, FloatChip } from "./ProductPreview";
+import { RegistrationLink } from "../common/RegistrationLink";
 
 const CHAT_PATH = "/chat";
+
+const HeroPublicCta = () => (
+  <RegistrationLink
+    as={BtnPrimary}
+    to="/register"
+    size="lg"
+    wrapperClassName="w-full sm:w-auto"
+    className="w-full sm:w-auto"
+    fallback={
+      <BtnPrimary
+        to="/login"
+        size="lg"
+        wrapperClassName="w-full sm:w-auto"
+        className="w-full sm:w-auto"
+      >
+        Sign in to Chatty
+        <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
+      </BtnPrimary>
+    }
+  >
+    Get started — it&apos;s free
+    <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
+  </RegistrationLink>
+);
 
 const AVATARS = [
   "from-primary to-secondary",
@@ -360,15 +385,7 @@ export const HeroSection = ({ scrollTo, isLoggedIn = false }) => {
                   <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
                 </BtnPrimary>
               ) : (
-                <BtnPrimary
-                  to="/register"
-                  size="lg"
-                  wrapperClassName="w-full sm:w-auto"
-                  className="w-full sm:w-auto"
-                >
-                  Get started — it's free
-                  <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
-                </BtnPrimary>
+                <HeroPublicCta />
               )}
 
               <motion.button

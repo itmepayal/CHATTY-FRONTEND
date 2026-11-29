@@ -22,13 +22,21 @@ import { AdminLoadingSkeleton } from "../components/AdminLoadingSkeleton";
 import { AdminErrorState } from "../components/AdminErrorState";
 import { AdminConfirmDialog } from "../components/AdminConfirmDialog";
 import { useAdminPermission } from "../hooks/useAdminPermission";
+import { usePlatformConfigStore } from "../../store/usePlatformConfigStore";
+import {
+  formatCountdown,
+  formatScheduleTimestamps,
+  getRemainingMs,
+} from "../../utils/countdown";
 import { formatDateTime, getErrorMessage } from "../utils/formatters";
 import { customToast as toast } from "../../components/toast";
 
 interface PlatformSettingsState {
   maintenanceMode: boolean;
   maintenanceMessage: string;
+  maintenanceEndAt: string | null;
   registrationEnabled: boolean;
+  registrationReopenAt: string | null;
   aiAssistantEnabled: boolean;
   storiesEnabled: boolean;
   callsEnabled: boolean;
@@ -42,6 +50,151 @@ interface PlatformSettingsState {
 const BANNER_MAX_LEN = 300;
 const CAP_MIN = 2;
 const CAP_MAX = 1000;
+const SCHEDULE_MAX_MS = 30 * 24 * 60 * 60 * 1000;
+
+const SCHEDULE_PRESETS = [
+  { label: "15 min", ms: 15 * 60 * 1000 },
+  { label: "30 min", ms: 30 * 60 * 1000 },
+  { label: "1 hour", ms: 60 * 60 * 1000 },
+  { label: "6 hours", ms: 6 * 60 * 60 * 1000 },
+  { label: "24 hours", ms: 24 * 60 * 60 * 1000 },
+];
+
+function toScheduleTimestamp(iso: string | null | undefined): number | null {
+  if (!iso) return null;
+  const ms = new Date(iso).getTime();
+  return Number.isFinite(ms) ? ms : null;
+}
+
+function toLocalDateTimeInputValue(iso: string | null | undefined): string {
+  if (!iso) return "";
+  const d = new Date(iso);
+  if (Number.isNaN(d.getTime())) return "";
+  const pad = (n: number) => String(n).padStart(2, "0");
+  return `${d.getFullYear()}-${pad(d.getMonth() + 1)}-${pad(d.getDate())}T${pad(d.getHours())}:${pad(d.getMinutes())}`;
+}
+
+function validateScheduleIso(
+  iso: string | null | undefined,
+  active: boolean,
+  label: string,
+): string | undefined {
+  if (!active || !iso) return undefined;
+  const ms = new Date(iso).getTime();
+  if (!Number.isFinite(ms)) return `${label} must be a valid date.`;
+  const now = Date.now();
+  if (ms <= now) return `${label} must be in the future.`;
+  if (ms > now + SCHEDULE_MAX_MS) {
+    return `${label} cannot be more than 30 days in the future.`;
+  }
+  return undefined;
+}
+
+interface ScheduleControlProps {
+  title: string;
+  description: string;
+  value: string | null;
+  savedValue: string | null;
+  activeInSaved: boolean;
+  nowMs: number;
+  disabled: boolean;
+  error?: string;
+  onChange: (nextIso: string | null) => void;
+}
+
+const ScheduleControlBlock: React.FC<ScheduleControlProps> = ({
+  title,
+  description,
+  value,
+  savedValue,
+  activeInSaved,
+  nowMs,
+  disabled,
+  error,
+  onChange,
+}) => {
+  const inputValue = toLocalDateTimeInputValue(value);
+  const minInput = toLocalDateTimeInputValue(new Date(Date.now() + 60_000).toISOString());
+  const maxInput = toLocalDateTimeInputValue(
+    new Date(Date.now() + SCHEDULE_MAX_MS).toISOString(),
+  );
+  const formatted = formatScheduleTimestamps(value);
+  const savedCountdown = activeInSaved ? formatCountdown(savedValue, nowMs) : null;
+
+  return (
+    <div className="admin-surface-subtle p-4 space-y-2.5 border border-base-300/70">
+      <div className="flex flex-wrap items-center justify-between gap-2">
+        <div className="flex items-center gap-2">
+          <Clock className="size-4 text-primary shrink-0" />
+          <span className="text-xs font-semibold text-base-content">{title}</span>
+        </div>
+        {savedCountdown && (
+          <span className="badge badge-xs badge-primary badge-outline font-semibold tabular-nums">
+            Scheduled: {savedCountdown}
+          </span>
+        )}
+      </div>
+
+      <p className="text-[11px] text-base-content/60 leading-relaxed">{description}</p>
+
+      <div className="flex flex-wrap items-center gap-2">
+        <input
+          type="datetime-local"
+          min={minInput}
+          max={maxInput}
+          disabled={disabled}
+          value={inputValue}
+          onChange={(e) => {
+            const raw = e.target.value;
+            if (!raw) {
+              onChange(null);
+              return;
+            }
+            const parsed = new Date(raw);
+            if (!Number.isNaN(parsed.getTime())) {
+              onChange(parsed.toISOString());
+            }
+          }}
+          className={`input input-bordered input-sm rounded-xl text-xs flex-1 min-w-[200px] ${
+            error ? "input-error" : ""
+          }`}
+        />
+        {value && (
+          <button
+            type="button"
+            disabled={disabled}
+            onClick={() => onChange(null)}
+            className="btn btn-xs btn-ghost border border-base-300 rounded-lg"
+          >
+            Clear
+          </button>
+        )}
+      </div>
+
+      <div className="flex flex-wrap gap-1.5">
+        {SCHEDULE_PRESETS.map((preset) => (
+          <button
+            key={preset.label}
+            type="button"
+            disabled={disabled}
+            onClick={() => onChange(new Date(Date.now() + preset.ms).toISOString())}
+            className="btn btn-xs btn-outline border-base-300 rounded-lg font-medium"
+          >
+            {preset.label}
+          </button>
+        ))}
+      </div>
+
+      {formatted && !error && (
+        <p className="text-[11px] text-base-content/70">
+          Target: <span className="font-medium">{formatted.localLabel}</span>{" "}
+          <span className="text-base-content/50">({formatted.utcLabel})</span>
+        </p>
+      )}
+      {error && <p className="text-xs text-error font-medium">{error}</p>}
+    </div>
+  );
+};
 
 function validateCap(raw: string | number): { valid: boolean; value: number | null; error?: string } {
   const s = String(raw ?? "").trim();
@@ -73,7 +226,9 @@ export const AdminSettingsPage: React.FC = () => {
   const [saving, setSaving] = useState(false);
   const [confirmOpen, setConfirmOpen] = useState(false);
   const [remoteUpdateNotice, setRemoteUpdateNotice] = useState(false);
+  const [nowMs, setNowMs] = useState(() => Date.now());
   const dirtyRef = React.useRef(false);
+  const autoRefreshDeadlineRef = React.useRef<string | null>(null);
 
   const loadSettings = useCallback(async (preserveDraftIfDirty = false) => {
     setLoading(true);
@@ -83,7 +238,9 @@ export const AdminSettingsPage: React.FC = () => {
       const normalized: PlatformSettingsState = {
         maintenanceMode: Boolean(settings.maintenanceMode),
         maintenanceMessage: String(settings.maintenanceMessage ?? ""),
+        maintenanceEndAt: settings.maintenanceEndAt || null,
         registrationEnabled: settings.registrationEnabled !== false,
+        registrationReopenAt: settings.registrationReopenAt || null,
         aiAssistantEnabled: settings.aiAssistantEnabled !== false,
         storiesEnabled: settings.storiesEnabled !== false,
         callsEnabled: settings.callsEnabled !== false,
@@ -94,6 +251,19 @@ export const AdminSettingsPage: React.FC = () => {
         updatedBy: settings.updatedBy || null,
       };
       setSaved(normalized);
+      usePlatformConfigStore.getState().applyPublicConfig({
+        maintenanceMode: normalized.maintenanceMode,
+        maintenanceMessage: normalized.maintenanceMessage,
+        maintenanceEndAt: normalized.maintenanceEndAt,
+        registrationEnabled: normalized.registrationEnabled,
+        registrationReopenAt: normalized.registrationReopenAt,
+        aiAssistantEnabled: normalized.aiAssistantEnabled,
+        storiesEnabled: normalized.storiesEnabled,
+        callsEnabled: normalized.callsEnabled,
+        maxGroupSize: Number(normalized.maxGroupSize),
+        configVersion: normalized.configVersion,
+        updatedAt: normalized.updatedAt || null,
+      });
       if (preserveDraftIfDirty && dirtyRef.current) {
         setRemoteUpdateNotice(true);
       } else {
@@ -131,6 +301,57 @@ export const AdminSettingsPage: React.FC = () => {
     bannerMessageTrimmed.length > BANNER_MAX_LEN
       ? `Banner cannot exceed ${BANNER_MAX_LEN} characters.`
       : undefined;
+  const registrationScheduleError = validateScheduleIso(
+    draft?.registrationReopenAt,
+    Boolean(draft && !draft.registrationEnabled),
+    "Reopen time",
+  );
+  const maintenanceScheduleError = validateScheduleIso(
+    draft?.maintenanceEndAt,
+    Boolean(draft?.maintenanceMode),
+    "Maintenance end time",
+  );
+
+  const hasActiveSavedSchedule = Boolean(
+    (saved?.maintenanceMode && saved?.maintenanceEndAt) ||
+      (saved && !saved.registrationEnabled && saved.registrationReopenAt),
+  );
+
+  const shouldTickCountdown = Boolean(
+    hasActiveSavedSchedule ||
+      (draft?.maintenanceMode && draft?.maintenanceEndAt) ||
+      (draft && !draft.registrationEnabled && draft.registrationReopenAt),
+  );
+
+  useEffect(() => {
+    if (!shouldTickCountdown) return undefined;
+    setNowMs(Date.now());
+    const id = setInterval(() => {
+      setNowMs(Date.now());
+    }, 1000);
+    return () => clearInterval(id);
+  }, [shouldTickCountdown]);
+
+  useEffect(() => {
+    if (!saved) return;
+    const dueTargets: string[] = [];
+    if (saved.maintenanceMode && saved.maintenanceEndAt) {
+      const rem = getRemainingMs(saved.maintenanceEndAt, nowMs);
+      if (rem !== null && rem <= 0) dueTargets.push(saved.maintenanceEndAt);
+    }
+    if (!saved.registrationEnabled && saved.registrationReopenAt) {
+      const rem = getRemainingMs(saved.registrationReopenAt, nowMs);
+      if (rem !== null && rem <= 0) dueTargets.push(saved.registrationReopenAt);
+    }
+    if (dueTargets.length === 0) return;
+    const signature = dueTargets.join("|");
+    if (autoRefreshDeadlineRef.current === signature) return;
+    autoRefreshDeadlineRef.current = signature;
+    const timer = setTimeout(() => {
+      loadSettings(true);
+    }, 600);
+    return () => clearTimeout(timer);
+  }, [saved, nowMs, loadSettings]);
 
   const changedKeys = useMemo(() => {
     if (!saved || !draft) return [];
@@ -138,8 +359,20 @@ export const AdminSettingsPage: React.FC = () => {
     if (saved.maintenanceMode !== draft.maintenanceMode) keys.push("maintenanceMode");
     if (saved.maintenanceMessage.trim() !== bannerMessageTrimmed)
       keys.push("maintenanceMessage");
+    if (
+      toScheduleTimestamp(saved.maintenanceEndAt) !==
+      toScheduleTimestamp(draft.maintenanceEndAt)
+    ) {
+      keys.push("maintenanceEndAt");
+    }
     if (saved.registrationEnabled !== draft.registrationEnabled)
       keys.push("registrationEnabled");
+    if (
+      toScheduleTimestamp(saved.registrationReopenAt) !==
+      toScheduleTimestamp(draft.registrationReopenAt)
+    ) {
+      keys.push("registrationReopenAt");
+    }
     if (saved.aiAssistantEnabled !== draft.aiAssistantEnabled)
       keys.push("aiAssistantEnabled");
     if (saved.storiesEnabled !== draft.storiesEnabled) keys.push("storiesEnabled");
@@ -154,14 +387,19 @@ export const AdminSettingsPage: React.FC = () => {
 
   const isDirty = changedKeys.length > 0;
   dirtyRef.current = isDirty;
-  const hasValidationErrors = Boolean(!capValidation.valid || bannerError);
+  const hasValidationErrors = Boolean(
+    !capValidation.valid ||
+      bannerError ||
+      registrationScheduleError ||
+      maintenanceScheduleError,
+  );
 
   const highRiskNotices = useMemo(() => {
     if (!saved || !draft) return [];
     const warnings: string[] = [];
     if (!saved.maintenanceMode && draft.maintenanceMode) {
       warnings.push(
-        "Enabling Maintenance Mode restricts public API & WebSocket traffic (returns HTTP 503) while preserving /health, /settings/public, and /admin recovery access.",
+        "This will block all non-admin users immediately. Continue? Admin recovery routes will remain available.",
       );
     }
     if (saved.callsEnabled && !draft.callsEnabled) {
@@ -195,13 +433,30 @@ export const AdminSettingsPage: React.FC = () => {
   }, [saved, draft, capValidation]);
 
   const executeSave = async (overrideReason?: string) => {
-    if (!draft || !saved || saving || !capValidation.valid || bannerError) return;
+    if (
+      !draft ||
+      !saved ||
+      saving ||
+      !capValidation.valid ||
+      bannerError ||
+      registrationScheduleError ||
+      maintenanceScheduleError
+    ) {
+      return;
+    }
     setSaving(true);
     try {
+      const nextMaintenanceMode = Boolean(draft.maintenanceMode);
+      const nextRegistrationEnabled = Boolean(draft.registrationEnabled);
       const payload: Record<string, unknown> = {
-        maintenanceMode: Boolean(draft.maintenanceMode),
+        configVersion: saved.configVersion ?? 1,
+        maintenanceMode: nextMaintenanceMode,
         maintenanceMessage: bannerMessageTrimmed,
-        registrationEnabled: Boolean(draft.registrationEnabled),
+        maintenanceEndAt: nextMaintenanceMode ? draft.maintenanceEndAt || null : null,
+        registrationEnabled: nextRegistrationEnabled,
+        registrationReopenAt: nextRegistrationEnabled
+          ? null
+          : draft.registrationReopenAt || null,
         aiAssistantEnabled: Boolean(draft.aiAssistantEnabled),
         storiesEnabled: Boolean(draft.storiesEnabled),
         callsEnabled: Boolean(draft.callsEnabled),
@@ -214,7 +469,9 @@ export const AdminSettingsPage: React.FC = () => {
       const synced: PlatformSettingsState = {
         maintenanceMode: Boolean(updated.maintenanceMode),
         maintenanceMessage: String(updated.maintenanceMessage ?? ""),
+        maintenanceEndAt: updated.maintenanceEndAt || null,
         registrationEnabled: updated.registrationEnabled !== false,
+        registrationReopenAt: updated.registrationReopenAt || null,
         aiAssistantEnabled: updated.aiAssistantEnabled !== false,
         storiesEnabled: updated.storiesEnabled !== false,
         callsEnabled: updated.callsEnabled !== false,
@@ -226,16 +483,58 @@ export const AdminSettingsPage: React.FC = () => {
       };
       setSaved(synced);
       setDraft(synced);
+      setRemoteUpdateNotice(false);
+      usePlatformConfigStore.getState().applyPublicConfig({
+        maintenanceMode: synced.maintenanceMode,
+        maintenanceMessage: synced.maintenanceMessage,
+        maintenanceEndAt: synced.maintenanceEndAt,
+        registrationEnabled: synced.registrationEnabled,
+        registrationReopenAt: synced.registrationReopenAt,
+        aiAssistantEnabled: synced.aiAssistantEnabled,
+        storiesEnabled: synced.storiesEnabled,
+        callsEnabled: synced.callsEnabled,
+        maxGroupSize: Number(synced.maxGroupSize),
+        configVersion: synced.configVersion,
+        updatedAt: synced.updatedAt || null,
+      });
       setReason("");
       setConfirmOpen(false);
       toast.success("Platform settings persisted & audited");
-    } catch (err) {
-      // Restore authoritative server truth? Keep draft intact so admin doesn't lose edits, unless MFA error
-      toast.error(getErrorMessage(err, "Failed to update settings."));
+    } catch (err: any) {
+      if (err?.response?.status === 409) {
+        setRemoteUpdateNotice(true);
+        toast.error(
+          err?.response?.data?.message ||
+            "Settings were modified by another administrator. Please refresh before saving.",
+        );
+      } else {
+        toast.error(getErrorMessage(err, "Failed to update settings."));
+      }
       setConfirmOpen(false);
     } finally {
       setSaving(false);
     }
+  };
+
+  useEffect(() => {
+    const onBeforeUnload = (e: BeforeUnloadEvent) => {
+      if (!dirtyRef.current) return;
+      e.preventDefault();
+      e.returnValue = "";
+    };
+    window.addEventListener("beforeunload", onBeforeUnload);
+    return () => window.removeEventListener("beforeunload", onBeforeUnload);
+  }, []);
+
+  const handleRefresh = () => {
+    if (
+      dirtyRef.current &&
+      typeof window !== "undefined" &&
+      !window.confirm("You have unsaved changes. Refresh and discard them?")
+    ) {
+      return;
+    }
+    loadSettings(false);
   };
 
   const handleRequestSave = (e: React.FormEvent) => {
@@ -249,7 +548,7 @@ export const AdminSettingsPage: React.FC = () => {
   };
 
   if (loading && !draft) return <AdminLoadingSkeleton cards={3} rows={6} />;
-  if (error && !draft) return <AdminErrorState message={error} onRetry={loadSettings} />;
+  if (error && !draft) return <AdminErrorState message={error} onRetry={() => loadSettings(false)} />;
   if (!draft || !saved) return null;
 
   return (
@@ -258,15 +557,22 @@ export const AdminSettingsPage: React.FC = () => {
         title="Platform Settings"
         description="Manage global platform availability, feature controls, security policies, and capacity limits."
         badge={
-          <span className="badge badge-sm badge-ghost tabular-nums">
-            v{saved.configVersion ?? 1} •{" "}
-            {saved.updatedAt ? `Updated ${formatDateTime(saved.updatedAt)}` : "Synced"}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="badge badge-sm badge-ghost tabular-nums">
+              v{saved.configVersion ?? 1} •{" "}
+              {saved.updatedAt ? `Updated ${formatDateTime(saved.updatedAt)}` : "Synced"}
+            </span>
+            {isDirty && (
+              <span className="badge badge-sm badge-warning font-semibold">
+                Unsaved changes
+              </span>
+            )}
+          </div>
         }
         actions={
           <button
             type="button"
-            onClick={() => loadSettings(false)}
+            onClick={handleRefresh}
             disabled={loading}
             className="btn btn-sm btn-outline border-base-300 rounded-xl"
           >
@@ -314,86 +620,168 @@ export const AdminSettingsPage: React.FC = () => {
                 Control public API access, maintenance messaging, and open user registration.
               </p>
             </div>
-            <AdminStatusBadge status={saved.maintenanceMode ? "suspended" : "active"} />
+            <div className="flex flex-wrap items-center gap-2">
+              <span
+                className={`badge badge-sm font-semibold ${
+                  saved.maintenanceMode ? "badge-warning" : "badge-success badge-outline"
+                }`}
+              >
+                Maintenance: {saved.maintenanceMode ? "ACTIVE" : "INACTIVE"}
+                {saved.maintenanceMode && saved.maintenanceEndAt
+                  ? ` (ends in ${formatCountdown(saved.maintenanceEndAt, nowMs)})`
+                  : ""}
+              </span>
+              <span
+                className={`badge badge-sm font-semibold ${
+                  saved.registrationEnabled ? "badge-primary badge-outline" : "badge-ghost"
+                }`}
+              >
+                Registration: {saved.registrationEnabled ? "OPEN" : "CLOSED"}
+                {!saved.registrationEnabled && saved.registrationReopenAt
+                  ? ` (reopens in ${formatCountdown(saved.registrationReopenAt, nowMs)})`
+                  : ""}
+              </span>
+              <AdminStatusBadge status={saved.maintenanceMode ? "suspended" : "active"} />
+            </div>
           </div>
 
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-            <label className="admin-surface-subtle flex items-start justify-between gap-4 p-4 cursor-pointer hover:border-primary/40 transition-colors">
-              <div className="flex items-start gap-3 min-w-0">
-                <span className="size-9 rounded-xl bg-warning/12 text-warning border border-warning/25 flex items-center justify-center shrink-0 mt-0.5">
-                  <Wrench className="size-4" />
-                </span>
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-semibold">Maintenance Mode</span>
-                    <span
-                      className={`badge badge-xs font-semibold ${
-                        draft.maintenanceMode ? "badge-warning" : "badge-ghost"
-                      }`}
-                    >
-                      {draft.maintenanceMode ? "Active Lock" : "Disabled"}
-                    </span>
+            <div className="space-y-3">
+              <label className="admin-surface-subtle flex items-start justify-between gap-4 p-4 cursor-pointer hover:border-primary/40 transition-colors">
+                <div className="flex items-start gap-3 min-w-0">
+                  <span className="size-9 rounded-xl bg-warning/12 text-warning border border-warning/25 flex items-center justify-center shrink-0 mt-0.5">
+                    <Wrench className="size-4" />
+                  </span>
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold">Maintenance Mode</span>
+                      <span
+                        className={`badge badge-xs font-semibold ${
+                          draft.maintenanceMode ? "badge-warning" : "badge-ghost"
+                        }`}
+                      >
+                        {draft.maintenanceMode ? "ACTIVE" : "INACTIVE"}
+                        {draft.maintenanceMode !== saved.maintenanceMode ? " (Unsaved)" : ""}
+                      </span>
+                    </div>
+                    <p className="text-xs text-base-content/60 leading-relaxed">
+                      Display platform maintenance banner and restrict public traffic with HTTP 503.
+                      Health checks, <code>/settings/public</code>, and <code>/admin/*</code> recovery remain exempt.
+                    </p>
                   </div>
-                  <p className="text-xs text-base-content/60 leading-relaxed">
-                    Display platform maintenance banner and restrict public traffic with HTTP 503.
-                    Health checks, <code>/settings/public</code>, and <code>/admin/*</code> recovery remain exempt.
-                  </p>
                 </div>
-              </div>
-              <input
-                type="checkbox"
-                checked={draft.maintenanceMode}
-                disabled={!canEdit || saving}
-                onChange={(e) =>
-                  setDraft((d) => (d ? { ...d, maintenanceMode: e.target.checked } : d))
-                }
-                className="toggle toggle-warning toggle-sm shrink-0 mt-1"
-              />
-            </label>
+                <input
+                  type="checkbox"
+                  checked={draft.maintenanceMode}
+                  disabled={!canEdit || saving}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setDraft((d) =>
+                      d
+                        ? {
+                            ...d,
+                            maintenanceMode: checked,
+                            maintenanceEndAt: checked ? d.maintenanceEndAt : null,
+                          }
+                        : d,
+                    );
+                  }}
+                  className="toggle toggle-warning toggle-sm shrink-0 mt-1"
+                />
+              </label>
 
-            <label className="admin-surface-subtle flex items-start justify-between gap-4 p-4 cursor-pointer hover:border-primary/40 transition-colors">
-              <div className="flex items-start gap-3 min-w-0">
-                <span className="size-9 rounded-xl bg-primary/12 text-primary border border-primary/25 flex items-center justify-center shrink-0 mt-0.5">
-                  <UserPlus className="size-4" />
-                </span>
-                <div className="min-w-0 space-y-1">
-                  <div className="flex flex-wrap items-center gap-2">
-                    <span className="text-sm font-semibold">Public User Registration</span>
-                    <span
-                      className={`badge badge-xs font-semibold ${
-                        draft.registrationEnabled ? "badge-success badge-outline" : "badge-ghost"
-                      }`}
-                    >
-                      {draft.registrationEnabled ? "Open" : "Closed"}
-                    </span>
+              {draft.maintenanceMode && (
+                <ScheduleControlBlock
+                  title="End maintenance automatically at"
+                  description="Optional schedule (max 30 days ahead). When this time arrives, Maintenance Mode turns OFF automatically across all instances."
+                  value={draft.maintenanceEndAt}
+                  savedValue={saved.maintenanceEndAt}
+                  activeInSaved={saved.maintenanceMode && Boolean(saved.maintenanceEndAt)}
+                  nowMs={nowMs}
+                  disabled={!canEdit || saving}
+                  error={maintenanceScheduleError}
+                  onChange={(nextIso) => {
+                    setDraft((d) =>
+                      d ? { ...d, maintenanceEndAt: nextIso } : d,
+                    );
+                  }}
+                />
+              )}
+            </div>
+
+            <div className="space-y-3">
+              <label className="admin-surface-subtle flex items-start justify-between gap-4 p-4 cursor-pointer hover:border-primary/40 transition-colors">
+                <div className="flex items-start gap-3 min-w-0">
+                  <span className="size-9 rounded-xl bg-primary/12 text-primary border border-primary/25 flex items-center justify-center shrink-0 mt-0.5">
+                    <UserPlus className="size-4" />
+                  </span>
+                  <div className="min-w-0 space-y-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <span className="text-sm font-semibold">Public User Registration</span>
+                      <span
+                        className={`badge badge-xs font-semibold ${
+                          draft.registrationEnabled ? "badge-success badge-outline" : "badge-ghost"
+                        }`}
+                      >
+                        {draft.registrationEnabled ? "OPEN" : "CLOSED"}
+                        {draft.registrationEnabled !== saved.registrationEnabled
+                          ? " (Unsaved)"
+                          : ""}
+                      </span>
+                    </div>
+                    <p className="text-xs text-base-content/60 leading-relaxed">
+                      Allow new normal-user signups via <code>/register</code>. Existing accounts can still log in and admin invitations remain independent.
+                    </p>
                   </div>
-                  <p className="text-xs text-base-content/60 leading-relaxed">
-                    Allow new normal-user signups via <code>/register</code>. Existing accounts can still log in and admin invitations remain independent.
-                  </p>
                 </div>
-              </div>
-              <input
-                type="checkbox"
-                checked={draft.registrationEnabled}
-                disabled={!canEdit || saving}
-                onChange={(e) =>
-                  setDraft((d) =>
-                    d ? { ...d, registrationEnabled: e.target.checked } : d,
-                  )
-                }
-                className="toggle toggle-primary toggle-sm shrink-0 mt-1"
-              />
-            </label>
+                <input
+                  type="checkbox"
+                  checked={draft.registrationEnabled}
+                  disabled={!canEdit || saving}
+                  onChange={(e) => {
+                    const checked = e.target.checked;
+                    setDraft((d) =>
+                      d
+                        ? {
+                            ...d,
+                            registrationEnabled: checked,
+                            registrationReopenAt: checked ? null : d.registrationReopenAt,
+                          }
+                        : d,
+                    );
+                  }}
+                  className="toggle toggle-primary toggle-sm shrink-0 mt-1"
+                />
+              </label>
+
+              {!draft.registrationEnabled && (
+                <ScheduleControlBlock
+                  title="Reopen automatically at"
+                  description="Optional schedule (max 30 days ahead). When this time arrives, Public User Registration reopens automatically."
+                  value={draft.registrationReopenAt}
+                  savedValue={saved.registrationReopenAt}
+                  activeInSaved={!saved.registrationEnabled && Boolean(saved.registrationReopenAt)}
+                  nowMs={nowMs}
+                  disabled={!canEdit || saving}
+                  error={registrationScheduleError}
+                  onChange={(nextIso) =>
+                    setDraft((d) =>
+                      d ? { ...d, registrationReopenAt: nextIso } : d,
+                    )
+                  }
+                />
+              )}
+            </div>
           </div>
 
-          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-1">
+          <div className="grid grid-cols-1 lg:grid-cols-2 gap-4 pt-1 items-stretch">
             <AdminFormField
               label="Maintenance Banner Message"
               error={bannerError}
               hint={`${bannerMessageTrimmed.length}/${BANNER_MAX_LEN} characters • Plain text only`}
             >
               <textarea
-                rows={3}
+                rows={5}
                 maxLength={BANNER_MAX_LEN}
                 disabled={!canEdit || saving}
                 value={draft.maintenanceMessage}
@@ -402,12 +790,12 @@ export const AdminSettingsPage: React.FC = () => {
                     d ? { ...d, maintenanceMessage: e.target.value } : d,
                   )
                 }
-                placeholder="Chatty is undergoing scheduled maintenance..."
-                className="textarea textarea-bordered w-full rounded-xl text-sm"
+                placeholder="Chatty is temporarily unavailable due to scheduled maintenance."
+                className="textarea textarea-bordered w-full rounded-xl text-sm min-h-[132px]"
               />
             </AdminFormField>
 
-            <div className="admin-surface-subtle p-4 space-y-2">
+            <div className="admin-surface-subtle p-4 space-y-2 flex flex-col justify-between">
               <div className="flex items-center justify-between text-[11px] font-bold uppercase tracking-wider text-base-content/55">
                 <span className="inline-flex items-center gap-1.5">
                   <Eye className="size-3.5" />
@@ -418,13 +806,32 @@ export const AdminSettingsPage: React.FC = () => {
                 </span>
               </div>
               <div
-                className={`rounded-xl border p-3 text-xs leading-relaxed ${
+                className={`rounded-xl border p-4 text-center space-y-2 ${
                   draft.maintenanceMode
                     ? "bg-warning/10 border-warning/30 text-base-content"
-                    : "bg-base-100 border-base-300 text-base-content/55"
+                    : "bg-base-100 border-base-300 text-base-content/60"
                 }`}
               >
-                {bannerMessageTrimmed || "Chatty is undergoing scheduled maintenance."}
+                <span className="badge badge-xs badge-warning badge-outline font-semibold">
+                  Maintenance in Progress
+                </span>
+                <p className="text-xs font-bold tracking-tight text-base-content">
+                  We&apos;ll Be Back Soon!
+                </p>
+                <p className="text-xs leading-relaxed">
+                  {bannerMessageTrimmed ||
+                    "Chatty is temporarily unavailable due to scheduled maintenance."}
+                </p>
+                {draft.maintenanceMode && draft.maintenanceEndAt && !maintenanceScheduleError && (
+                  <div className="pt-1 flex flex-col items-center gap-1.5">
+                    <span className="text-[11px] font-medium text-base-content/80">
+                      Expected back at {formatScheduleTimestamps(draft.maintenanceEndAt)?.localLabel}
+                    </span>
+                    <span className="badge badge-xs badge-primary badge-outline font-semibold tabular-nums">
+                      Auto-ending in {formatCountdown(draft.maintenanceEndAt, nowMs)}
+                    </span>
+                  </div>
+                )}
               </div>
             </div>
           </div>
@@ -612,12 +1019,14 @@ export const AdminSettingsPage: React.FC = () => {
 
         {/* Sticky Unsaved Changes Bar & Save Action */}
         {canEdit && (
-          <div className="admin-surface p-4 flex flex-col md:flex-row md:items-center justify-between gap-3">
+          <div className="admin-surface sticky bottom-3 z-20 p-4 shadow-lg flex flex-col md:flex-row md:items-center justify-between gap-3">
             <div className="flex-1 min-w-0 flex flex-wrap items-center gap-2 text-xs">
               {isDirty ? (
                 <span className="inline-flex items-center gap-1.5 text-warning font-semibold">
                   <AlertTriangle className="size-4 shrink-0" />
-                  {changedKeys.length} unsaved change{changedKeys.length === 1 ? "" : "s"}:{" "}
+                  <span className="badge badge-xs badge-warning font-semibold">
+                    Unsaved changes
+                  </span>
                   <span className="font-mono text-[11px]">{changedKeys.join(", ")}</span>
                 </span>
               ) : (
@@ -662,7 +1071,7 @@ export const AdminSettingsPage: React.FC = () => {
               >
                 {saving && <span className="loading loading-spinner loading-xs" />}
                 <Save className="size-4" />
-                Save Settings
+                Save changes
               </button>
             </div>
           </div>

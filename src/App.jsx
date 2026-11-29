@@ -47,8 +47,12 @@ import GiftAnimationOverlay from "./components/Chat/gift/GiftAnimationOverlay.js
 import AchievementUnlockModal from "./components/badges/AchievementUnlockModal.jsx";
 import { useBadgeStore } from "./store/useBadgeStore.js";
 import { useGiftStore } from "./store/useGiftStore.js";
-import { usePlatformConfigStore } from "./store/usePlatformConfigStore.js";
-import { Link } from "react-router-dom";
+import {
+  usePlatformConfigStore,
+  getRetryBackoffDelayMs,
+} from "./store/usePlatformConfigStore.js";
+import { MaintenanceScreen } from "./components/common/MaintenanceScreen.jsx";
+import { RegistrationGuard } from "./components/common/RegistrationGuard.jsx";
 import StoryViewerModal from "./components/stories/StoryViewerModal.jsx";
 import StoryCreatorModal from "./components/stories/StoryCreatorModal.jsx";
 import StoryViewersModal from "./components/stories/StoryViewersModal.jsx";
@@ -165,66 +169,141 @@ const App = () => {
   }, []);
 
   const isAdminRoute = pathname.startsWith("/admin");
+  const isAdminUser =
+    authUser?.role === "admin" ||
+    (Array.isArray(authUser?.adminRoles) && authUser.adminRoles.length > 0);
+  const isAdminSession = isAdminRoute || isAdminUser;
   const isAppLocked = useAppLockStore((s) => s.isLocked && s.isConfigured);
   const platformConfig = usePlatformConfigStore((s) => s.config);
+  const platformStatus = usePlatformConfigStore((s) => s.status);
+  const retryCount = usePlatformConfigStore((s) => s.retryCount);
   const fetchPublicConfig = usePlatformConfigStore((s) => s.fetchPublicConfig);
   const showNavbar = pathname === "/" || pathname === "/landing";
 
   useEffect(() => {
+    if (isAdminRoute || platformStatus !== "error") return;
+    const delayMs = getRetryBackoffDelayMs(retryCount);
+    const timer = setTimeout(() => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        fetchPublicConfig({ force: true, isRetry: true });
+      }
+    }, delayMs);
+    return () => clearTimeout(timer);
+  }, [isAdminRoute, platformStatus, retryCount, fetchPublicConfig]);
+
+  useEffect(() => {
     fetchPublicConfig();
     const onMaint = (e) => {
+      if (typeof window !== "undefined" && window.location.pathname.startsWith("/admin")) {
+        return;
+      }
       usePlatformConfigStore
         .getState()
-        .setMaintenanceFromResponse(e?.detail?.message);
+        .setMaintenanceFromResponse(e?.detail?.message, e?.detail?.maintenanceEndAt);
+    };
+    const onRegDisabled = () => {
+      usePlatformConfigStore.getState().setRegistrationDisabledFromResponse();
+    };
+    const revalidate = () => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        fetchPublicConfig({ force: true });
+      }
     };
     window.addEventListener("chatty:maintenance-mode", onMaint);
-    return () => window.removeEventListener("chatty:maintenance-mode", onMaint);
-  }, [fetchPublicConfig]);
+    window.addEventListener("chatty:registration-disabled", onRegDisabled);
+    window.addEventListener("focus", revalidate);
+    window.addEventListener("online", revalidate);
+    document.addEventListener("visibilitychange", revalidate);
+    const pollMs = platformConfig.maintenanceMode ? 4000 : socket?.connected ? 45000 : 30000;
+    const intervalId = setInterval(() => {
+      if (!isAdminRoute && document.visibilityState === "visible") {
+        fetchPublicConfig({ force: true });
+      }
+    }, pollMs);
+    return () => {
+      window.removeEventListener("chatty:maintenance-mode", onMaint);
+      window.removeEventListener("chatty:registration-disabled", onRegDisabled);
+      window.removeEventListener("focus", revalidate);
+      window.removeEventListener("online", revalidate);
+      document.removeEventListener("visibilitychange", revalidate);
+      clearInterval(intervalId);
+    };
+  }, [fetchPublicConfig, isAdminRoute, platformConfig.maintenanceMode, socket?.connected]);
+
+  useEffect(() => {
+    if (isAdminRoute) return undefined;
+
+    const deadlines = [];
+    if (platformConfig.registrationEnabled === false && platformConfig.registrationReopenAt) {
+      deadlines.push(new Date(platformConfig.registrationReopenAt).getTime());
+    }
+    if (platformConfig.maintenanceMode === true && platformConfig.maintenanceEndAt) {
+      deadlines.push(new Date(platformConfig.maintenanceEndAt).getTime());
+    }
+
+    const validDeadlines = deadlines.filter((ms) => Number.isFinite(ms));
+    if (validDeadlines.length === 0) return undefined;
+
+    const earliestMs = Math.min(...validDeadlines);
+    const delayMs = earliestMs - Date.now() + 300;
+    if (delayMs > 86400000) return undefined;
+
+    const boundaryTimer = setTimeout(() => {
+      fetchPublicConfig({ force: true });
+    }, Math.max(300, delayMs));
+
+    return () => clearTimeout(boundaryTimer);
+  }, [
+    isAdminRoute,
+    fetchPublicConfig,
+    platformConfig.registrationEnabled,
+    platformConfig.registrationReopenAt,
+    platformConfig.maintenanceMode,
+    platformConfig.maintenanceEndAt,
+  ]);
+
+  useEffect(() => {
+    if (!isAdminRoute) {
+      fetchPublicConfig();
+    }
+  }, [pathname, isAdminRoute, fetchPublicConfig]);
 
   useEffect(() => {
     if (!socket) return;
     const onPlatformSettings = (payload) => {
       usePlatformConfigStore.getState().applyPublicConfig(payload);
     };
+    socket.on("platform:settings_updated", onPlatformSettings);
     socket.on("platform:settings:updated", onPlatformSettings);
+    socket.on("platform:public-settings-updated", onPlatformSettings);
     return () => {
+      socket.off("platform:settings_updated", onPlatformSettings);
       socket.off("platform:settings:updated", onPlatformSettings);
+      socket.off("platform:public-settings-updated", onPlatformSettings);
     };
   }, [socket]);
+
+  const handleRetryPlatform = async () => {
+    const next = await fetchPublicConfig({ force: true });
+    if (next && !next.maintenanceMode && !useAuthStore.getState().authUser) {
+      await useAuthStore.getState().checkAuth();
+    }
+  };
 
   if (isCheckingAuth && !authUser && !isAdminRoute) {
     return <ChattyLoader />;
   }
 
-  if (platformConfig.maintenanceMode && !isAdminRoute) {
+  if (platformConfig.maintenanceMode === true && !isAdminSession) {
     return (
-      <div className="min-h-screen bg-base-200/50 text-base-content flex items-center justify-center p-4">
-        <div className="max-w-md w-full rounded-2xl bg-base-100 border border-base-300 shadow-xl p-6 sm:p-8 text-center space-y-4">
-          <div className="badge badge-warning badge-outline font-semibold">
-            Scheduled Maintenance
-          </div>
-          <h1 className="text-xl font-bold tracking-tight">
-            Chatty is temporarily offline for maintenance
-          </h1>
-          <p className="text-sm text-base-content/75 leading-relaxed">
-            {platformConfig.maintenanceMessage ||
-              "Chatty is undergoing scheduled maintenance. Please try again shortly."}
-          </p>
-          <div className="pt-2 flex flex-wrap items-center justify-center gap-2">
-            <button
-              type="button"
-              onClick={fetchPublicConfig}
-              className="btn btn-sm btn-primary rounded-xl"
-            >
-              Retry Connection
-            </button>
-            <Link to="/admin/login" className="btn btn-sm btn-ghost rounded-xl">
-              Admin Recovery
-            </Link>
-          </div>
-        </div>
+      <>
+        <MaintenanceScreen
+          message={platformConfig.maintenanceMessage}
+          endAt={platformConfig.maintenanceEndAt}
+          onRetry={handleRetryPlatform}
+        />
         <CustomToastContainer position="top-right" />
-      </div>
+      </>
     );
   }
 
@@ -257,7 +336,15 @@ const App = () => {
 
           <Route
             path="/register"
-            element={!authUser ? <RegisterPage /> : <AuthRedirect />}
+            element={
+              !authUser ? (
+                <RegistrationGuard>
+                  <RegisterPage />
+                </RegistrationGuard>
+              ) : (
+                <AuthRedirect />
+              )
+            }
           />
 
           <Route path="/user/:username" element={<UserProfileRoute />} />

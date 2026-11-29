@@ -19,6 +19,7 @@ import {
   Activity,
 } from "lucide-react";
 import { useAdminStore } from "../stores/useAdminStore";
+import { usePlatformConfigStore } from "../../store/usePlatformConfigStore";
 import { useAdminPermission } from "../hooks/useAdminPermission";
 import { AdminPageHeader } from "../components/AdminPageHeader";
 import { AdminAccessOverviewPanel } from "../components/AdminAccessOverviewPanel";
@@ -36,6 +37,7 @@ export const AdminDashboardPage: React.FC = () => {
   const error = useAdminStore((s) => s.dashboardError);
   const fetchDashboard = useAdminStore((s) => s.fetchDashboard);
   const realtimeEvents = useAdminStore((s) => s.realtimeEvents);
+  const platformConfig = usePlatformConfigStore((s) => s.config);
   const { hasPermission, adminRoles, permissions, isSuperAdmin } =
     useAdminPermission();
 
@@ -90,9 +92,27 @@ export const AdminDashboardPage: React.FC = () => {
       <AdminPageHeader
         title={`Welcome back, ${adminUser?.fullName?.split(" ")[0] || "Admin"}`}
         badge={
-          <span className="badge badge-sm badge-ghost font-medium tabular-nums">
-            {todayLabel}
-          </span>
+          <div className="flex flex-wrap items-center gap-2">
+            <span className="badge badge-sm badge-ghost font-medium tabular-nums">
+              {todayLabel}
+            </span>
+            <Link
+              to="/admin/settings"
+              className={`badge badge-sm font-semibold ${
+                platformConfig.maintenanceMode
+                  ? "badge-warning"
+                  : "badge-success badge-outline"
+              }`}
+              title={
+                platformConfig.updatedAt
+                  ? `Updated ${formatDateTime(platformConfig.updatedAt)}`
+                  : "Global Availability Status"
+              }
+            >
+              Maintenance Mode:{" "}
+              {platformConfig.maintenanceMode ? "ACTIVE" : "INACTIVE"}
+            </Link>
+          </div>
         }
         description={`Permission-scoped operational telemetry synced from MongoDB and Socket.IO • Updated ${formatRelativeTime(
           dashboard.generatedAt,

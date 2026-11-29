@@ -19,6 +19,28 @@ import {
   gridItem,
 } from "./landingData";
 import { SectionHeading, BtnPrimary } from "./LandingPrimitives";
+import { RegistrationLink } from "../common/RegistrationLink";
+
+const HowItWorksCta = () => (
+  <RegistrationLink
+    as={BtnPrimary}
+    to="/register"
+    className="rounded-full"
+    fallback={
+      <BtnPrimary to="/login" className="rounded-full">
+        <span className="inline-flex items-center gap-2">
+          Sign in
+          <ArrowRight className="size-4" />
+        </span>
+      </BtnPrimary>
+    }
+  >
+    <span className="inline-flex items-center gap-2">
+      Get started free
+      <ArrowRight className="size-4" />
+    </span>
+  </RegistrationLink>
+);
 
 const Line = ({ w = "w-20" }) => (
   <span className={`h-2 ${w} rounded-full bg-base-content/20`} />
@@ -255,12 +277,7 @@ export const HowItWorksSection = () => {
                 Join Chatty and start your first private conversation today.
               </p>
             </div>
-            <BtnPrimary to="/register" className="rounded-full">
-              <span className="inline-flex items-center gap-2">
-                Get started free
-                <ArrowRight className="size-4" />
-              </span>
-            </BtnPrimary>
+            <HowItWorksCta />
           </div>
         </motion.div>
       </div>
