@@ -8,6 +8,9 @@ import {
   Eye,
   AlertTriangle,
   RefreshCw,
+  CheckCircle2,
+  Copy,
+  Loader2,
 } from "lucide-react";
 import { adminApi } from "../services/adminApi";
 import type { AdminInvitationItem, PaginationMeta } from "../types/admin.types";
@@ -24,6 +27,28 @@ import { AdminModal } from "../components/AdminModal";
 import { AdminPermissionGate } from "../components/AdminPermissionGate";
 import { formatDateTime, formatRelativeTime, getErrorMessage } from "../utils/formatters";
 import { customToast as toast } from "../../components/toast";
+
+const EMAIL_ERROR_HUMAN_MESSAGES: Record<string, string> = {
+  EMAIL_NOT_CONFIGURED:
+    "Email not configured: set RESEND_API_KEY in server env.",
+  EMAIL_KEY_REJECTED:
+    "Email key rejected: update RESEND_API_KEY in server env.",
+  EMAIL_DOMAIN_NOT_VERIFIED_FOR_KEY:
+    "Sending domain not verified for this API key.",
+  EMAIL_FROM_INVALID:
+    "Invalid sender address configured in EMAIL_FROM.",
+  EMAIL_RATE_LIMITED:
+    "Email provider rate limit reached. Retry in a moment.",
+  EMAIL_PROVIDER_UNAVAILABLE:
+    "Email provider temporarily unavailable. Please retry.",
+};
+
+function formatHumanEmailError(code?: string | null, fallback?: string | null) {
+  if (code && EMAIL_ERROR_HUMAN_MESSAGES[code]) {
+    return EMAIL_ERROR_HUMAN_MESSAGES[code];
+  }
+  return fallback || "Email delivery failed. Check email configuration and retry.";
+}
 
 const ASSIGNABLE_ROLES = [
   "admin",
@@ -54,6 +79,29 @@ export const AdminAdminsPage: React.FC = () => {
   const [inviteRoles, setInviteRoles] = useState<string[]>(["moderator"]);
   const [inviteSaving, setInviteSaving] = useState(false);
   const [deliveryWarning, setDeliveryWarning] = useState<string | null>(null);
+  const [resendingId, setResendingId] = useState<string | null>(null);
+  const [copyingId, setCopyingId] = useState<string | null>(null);
+  const [emailHealth, setEmailHealth] = useState<Record<string, any> | null>(null);
+  const [healthLoading, setHealthLoading] = useState(false);
+
+  const checkEmailHealth = useCallback(async () => {
+    setHealthLoading(true);
+    try {
+      const h = await adminApi.getEmailHealth();
+      setEmailHealth(h);
+    } catch {
+      setEmailHealth({
+        status: "provider_down",
+        message: "Unable to verify email delivery health.",
+      });
+    } finally {
+      setHealthLoading(false);
+    }
+  }, []);
+
+  useEffect(() => {
+    checkEmailHealth();
+  }, [checkEmailHealth]);
 
   const loadData = useCallback(async () => {
     setLoading(true);
@@ -118,15 +166,17 @@ export const AdminAdminsPage: React.FC = () => {
         toast.success("Invitation created and delivered via email");
         setInviteOpen(false);
       } else {
-        setDeliveryWarning(
-          res.operationalBlocker ||
-            "Email delivery failed. Invitation recorded without silently activating privileges.",
+        const humanMsg = formatHumanEmailError(
+          res.deliveryErrorCode,
+          res.operationalBlocker,
         );
-        toast.warning("Invitation created, email delivery failed");
+        setDeliveryWarning(humanMsg);
+        toast.warning("Invitation saved as pending delivery");
       }
       setInviteEmail("");
       setTab("invitations");
       await loadData();
+      checkEmailHealth();
     } catch (err) {
       toast.error(getErrorMessage(err));
     } finally {
@@ -135,16 +185,42 @@ export const AdminAdminsPage: React.FC = () => {
   };
 
   const handleResend = async (invitationId: string) => {
+    setResendingId(invitationId);
     try {
       const res = await adminApi.resendAdminInvitation(invitationId);
       if (res.emailSent) {
-        toast.success("Invitation token rotated and resent");
+        setDeliveryWarning(null);
+        toast.success("Invitation rotated and delivered via email");
       } else {
-        toast.warning(res.deliveryError || "Invitation rotated, email delivery failed");
+        const humanMsg = formatHumanEmailError(
+          res.deliveryErrorCode,
+          res.operationalBlocker || res.deliveryError,
+        );
+        setDeliveryWarning(humanMsg);
+        toast.warning(humanMsg);
       }
       await loadData();
     } catch (err) {
       toast.error(getErrorMessage(err));
+    } finally {
+      setResendingId(null);
+    }
+  };
+
+  const handleCopyFallbackLink = async (invitationId: string) => {
+    setCopyingId(invitationId);
+    try {
+      const res = await adminApi.copyAdminInviteLink(invitationId);
+      if (res?.inviteUrl && typeof navigator !== "undefined" && navigator.clipboard) {
+        await navigator.clipboard.writeText(res.inviteUrl);
+        toast.success("Single-use invite link copied (shown once, audit logged)");
+      } else {
+        toast.success("Single-use invite link generated (audit logged)");
+      }
+    } catch (err) {
+      toast.error(getErrorMessage(err, "Failed to generate fallback invite link."));
+    } finally {
+      setCopyingId(null);
     }
   };
 
@@ -258,14 +334,33 @@ export const AdminAdminsPage: React.FC = () => {
     {
       key: "status",
       header: "State / Delivery",
-      render: (i) => (
-        <div className="flex flex-col gap-1 items-start">
-          <AdminStatusBadge status={i.status} />
-          <span className="text-[10px] text-base-content/55">
-            Email: {i.deliveryStatus}
-          </span>
-        </div>
-      ),
+      render: (i) => {
+        const dStatus = i.deliveryStatus || "pending_delivery";
+        const badgeCls =
+          dStatus === "sent"
+            ? "badge-success"
+            : dStatus === "pending_delivery"
+              ? "badge-warning"
+              : "badge-error";
+        return (
+          <div className="flex flex-col gap-1 items-start max-w-xs">
+            <div className="flex items-center gap-1.5">
+              <AdminStatusBadge status={i.status} />
+              <span className={`badge badge-xs badge-outline ${badgeCls}`}>
+                {dStatus}
+              </span>
+            </div>
+            {(i.deliveryError || i.deliveryErrorCode) && dStatus !== "sent" && (
+              <p className="text-[11px] text-warning leading-snug">
+                {formatHumanEmailError(i.deliveryErrorCode, i.deliveryError)}
+                {typeof i.deliveryAttempts === "number" && i.deliveryAttempts > 0
+                  ? ` (${i.deliveryAttempts} attempt${i.deliveryAttempts === 1 ? "" : "s"})`
+                  : ""}
+              </p>
+            )}
+          </div>
+        );
+      },
     },
     {
       key: "expiresAt",
@@ -281,16 +376,35 @@ export const AdminAdminsPage: React.FC = () => {
       header: "Actions",
       className: "text-right",
       render: (i) =>
-        i.status === "pending" ? (
+        i.status === "pending" || i.status === "pending_delivery" || i.status === "delivery_failed" ? (
           <AdminPermissionGate requireSuperAdmin>
             <div className="inline-flex gap-1">
               <button
                 type="button"
+                disabled={resendingId === i.id}
                 onClick={() => handleResend(i.id)}
-                className="btn btn-ghost btn-xs rounded-lg"
-                title="Rotate & Resend"
+                className="btn btn-ghost btn-xs rounded-lg gap-1"
+                title="Rotate token & resend email"
               >
-                <RotateCw className="size-3.5" />
+                {resendingId === i.id ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <RotateCw className="size-3.5" />
+                )}
+                <span className="hidden sm:inline">Resend</span>
+              </button>
+              <button
+                type="button"
+                disabled={copyingId === i.id}
+                onClick={() => handleCopyFallbackLink(i.id)}
+                className="btn btn-ghost btn-xs rounded-lg"
+                title="Generate & copy single-use invite link (Super Admin only, audit logged)"
+              >
+                {copyingId === i.id ? (
+                  <Loader2 className="size-3.5 animate-spin" />
+                ) : (
+                  <Copy className="size-3.5" />
+                )}
               </button>
               <button
                 type="button"
@@ -315,6 +429,42 @@ export const AdminAdminsPage: React.FC = () => {
         description="Manage privileged accounts, multi-role assignments, and cryptographic SHA-256 invitations."
         actions={
           <>
+            {emailHealth && (
+              <div className="inline-flex items-center gap-1.5 rounded-xl border border-base-300 bg-base-200/50 px-2.5 py-1 text-xs">
+                {emailHealth.status === "healthy" ? (
+                  <CheckCircle2 className="size-3.5 text-success shrink-0" />
+                ) : (
+                  <AlertTriangle
+                    className={`size-3.5 shrink-0 ${
+                      emailHealth.status === "provider_down"
+                        ? "text-error"
+                        : "text-warning"
+                    }`}
+                  />
+                )}
+                <span className="font-medium">
+                  Email:{" "}
+                  {emailHealth.status === "healthy"
+                    ? "Healthy"
+                    : emailHealth.status === "provider_down"
+                      ? "Provider down"
+                      : "Misconfigured"}
+                </span>
+                <button
+                  type="button"
+                  onClick={checkEmailHealth}
+                  disabled={healthLoading}
+                  className="btn btn-ghost btn-xs px-1.5 rounded-lg"
+                  title={emailHealth.message || "Re-check email health"}
+                >
+                  {healthLoading ? (
+                    <Loader2 className="size-3 animate-spin" />
+                  ) : (
+                    "Re-check"
+                  )}
+                </button>
+              </div>
+            )}
             <button
               type="button"
               onClick={loadData}

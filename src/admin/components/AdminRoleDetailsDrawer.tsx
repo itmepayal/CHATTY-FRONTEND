@@ -30,16 +30,25 @@ export interface RoleSpec {
 interface AdminRoleDetailsDrawerProps {
   roleSpec: RoleSpec | null;
   staff: Array<Record<string, any>>;
+  registeredPermissions?: string[];
   onClose: () => void;
 }
 
 export const AdminRoleDetailsDrawer: React.FC<AdminRoleDetailsDrawerProps> = ({
   roleSpec,
   staff,
+  registeredPermissions = [],
   onClose,
 }) => {
   const [search, setSearch] = useState("");
   const [openCategories, setOpenCategories] = useState<Record<string, boolean>>({});
+  const [showNotGranted, setShowNotGranted] = useState(false);
+
+  const notGrantedPermissions = useMemo(() => {
+    if (!roleSpec || registeredPermissions.length === 0) return [];
+    const granted = new Set(roleSpec.permissions || []);
+    return registeredPermissions.filter((p) => !granted.has(p));
+  }, [roleSpec, registeredPermissions]);
 
   const assignedStaff = useMemo(() => {
     if (!roleSpec) return [];
@@ -229,6 +238,34 @@ export const AdminRoleDetailsDrawer: React.FC<AdminRoleDetailsDrawerProps> = ({
               </div>
             )}
           </div>
+
+          {/* Permissions Not Granted */}
+          {notGrantedPermissions.length > 0 && (
+            <div className="space-y-2 pt-2 border-t border-base-300/70">
+              <button
+                type="button"
+                onClick={() => setShowNotGranted((v) => !v)}
+                className="w-full flex items-center justify-between text-xs font-bold uppercase tracking-wider text-base-content/65 hover:text-base-content transition-colors"
+              >
+                <span>Permissions Not Granted ({notGrantedPermissions.length})</span>
+                <ChevronDown
+                  className={`size-4 transition-transform ${showNotGranted ? "rotate-180" : ""}`}
+                />
+              </button>
+              {showNotGranted && (
+                <div className="flex flex-wrap gap-1.5 rounded-xl border border-base-300/70 bg-base-200/35 p-3">
+                  {notGrantedPermissions.map((permId) => (
+                    <span
+                      key={permId}
+                      className="px-2 py-0.5 rounded-md bg-base-100 border border-base-300/70 font-mono text-[11px] text-base-content/60"
+                    >
+                      {permId}
+                    </span>
+                  ))}
+                </div>
+              )}
+            </div>
+          )}
 
           {/* Assigned Administrators */}
           <div className="space-y-2 pt-2 border-t border-base-300/70">

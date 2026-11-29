@@ -11,6 +11,8 @@ import {
 } from "lucide-react";
 import { ActionButton, Stat } from "./UserInfoUI.jsx";
 import BadgePill from "../../badges/BadgePill.jsx";
+import { useCallingEnabled } from "../../../hooks/useCallingEnabled";
+import CallFeatureIcon from "../../Call/common/CallFeatureIcon.jsx";
 
 export const UserInfoProfileHeader = ({
   targetUser,
@@ -37,6 +39,13 @@ export const UserInfoProfileHeader = ({
   onFavorite,
   onBlock,
 }) => {
+  const {
+    canInitiate: isCallingEnabled,
+    isDisabled: isCallingDisabled,
+    isLoading: isCallingLoading,
+    tooltip: callingTooltip,
+  } = useCallingEnabled();
+  const effectiveCanCall = canCall && isCallingEnabled;
   return (
     <>
       {/* SECTION A: PROFILE HEADER */}
@@ -138,14 +147,32 @@ export const UserInfoProfileHeader = ({
           />
           <ActionButton
             icon={Phone}
+            iconElement={
+              <CallFeatureIcon
+                type="audio"
+                disabled={isCallingDisabled}
+                loading={isCallingLoading}
+                className="size-4 sm:size-5"
+              />
+            }
             label="Audio"
-            disabled={!canCall}
+            title={callingTooltip || "Audio call"}
+            disabled={!effectiveCanCall}
             onClick={onAudioCall}
           />
           <ActionButton
             icon={Video}
+            iconElement={
+              <CallFeatureIcon
+                type="video"
+                disabled={isCallingDisabled}
+                loading={isCallingLoading}
+                className="size-4 sm:size-5"
+              />
+            }
             label="Video"
-            disabled={!canCall}
+            title={callingTooltip || "Video call"}
+            disabled={!effectiveCanCall}
             onClick={onVideoCall}
           />
           <ActionButton

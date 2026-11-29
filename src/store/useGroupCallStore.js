@@ -9,6 +9,11 @@ import {
 } from "../lib/webrtc.js";
 import { VideoStreamProcessor } from "../lib/videoProcessor.js";
 import { ScreenShareManager, SCREEN_SHARE_STATE } from "../lib/screenShareManager.js";
+import { usePlatformConfigStore } from "./usePlatformConfigStore.js";
+import {
+  CALLING_DISABLED_MESSAGE,
+  guardCallingAction,
+} from "../hooks/useCallingEnabled.js";
 
 let dynamicGroupIceServers = ICE_SERVERS;
 
@@ -112,6 +117,7 @@ const REASONS = {
   offline: "You're offline. Check your connection.",
   timeout: "The server didn't respond. Try again.",
   error: "Something went wrong. Try again.",
+  "calls-disabled": CALLING_DISABLED_MESSAGE,
 };
 
 const getSocket = () => useAuthStore.getState().socket;
@@ -358,6 +364,7 @@ export const useGroupCallStore = create((set, get) => ({
 
   /* ---- start a call ---- */
   startCall: async (groupId, type, groupName = "") => {
+    if (!guardCallingAction()) return;
     if (get().status !== "idle") return;
     refreshGroupIceServers().catch(() => {});
     const gid = String(groupId);
@@ -415,6 +422,7 @@ export const useGroupCallStore = create((set, get) => ({
 
   /* ---- join a running call ---- */
   joinCall: async (groupId, groupName = "") => {
+    if (!guardCallingAction()) return;
     if (get().status !== "idle") return;
     refreshGroupIceServers().catch(() => {});
     const gid = String(groupId);
@@ -795,6 +803,7 @@ export const useGroupCallStore = create((set, get) => ({
 
   /* ================= socket event handlers ================= */
   onIncoming: (p) => {
+    if (usePlatformConfigStore.getState().config?.callsEnabled === false) return;
     const gid = String(p.groupId);
     set((s) => ({
       activeByGroup: {
@@ -939,7 +948,7 @@ export const useGroupCallStore = create((set, get) => ({
     get().reset();
   },
 
-  onEnded: ({ callId, groupId, status }) => {
+  onEnded: ({ callId, groupId, status, reason }) => {
     set((s) => {
       const next = { ...s.activeByGroup };
       delete next[String(groupId)];
@@ -950,7 +959,11 @@ export const useGroupCallStore = create((set, get) => ({
     });
 
     if (get().callId === callId) {
-      toast(status === "missed" ? "No one joined the call." : "Call ended.");
+      if (reason === "calls-disabled-by-admin" || reason === "calls-disabled") {
+        toast.error(CALLING_DISABLED_MESSAGE);
+      } else {
+        toast(status === "missed" ? "No one joined the call." : "Call ended.");
+      }
       get().reset();
     }
   },
@@ -968,3 +981,17 @@ export const useGroupCallStore = create((set, get) => ({
     get().reset();
   },
 }));
+
+usePlatformConfigStore.subscribe((state, prevState) => {
+  const nextEnabled = state.config?.callsEnabled;
+  const prevEnabled = prevState?.config?.callsEnabled;
+  if (nextEnabled === false && prevEnabled !== false) {
+    const groupState = useGroupCallStore.getState();
+    const hadActive = groupState.status !== "idle";
+    useGroupCallStore.setState({ incoming: null, activeByGroup: {} });
+    if (hadActive) {
+      toast.error(CALLING_DISABLED_MESSAGE);
+      groupState.reset();
+    }
+  }
+});

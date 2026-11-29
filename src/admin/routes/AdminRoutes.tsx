@@ -168,6 +168,13 @@ export const AdminRoutes: React.FC = () => {
   useEffect(() => {
     hydrateChattyTheme();
     checkAdminAuth();
+    const handleExpired = () => {
+      useAdminStore.setState({ adminUser: null, isCheckingAuth: false });
+    };
+    window.addEventListener("chatty:admin-auth-expired", handleExpired);
+    return () => {
+      window.removeEventListener("chatty:admin-auth-expired", handleExpired);
+    };
   }, [checkAdminAuth]);
 
   return (

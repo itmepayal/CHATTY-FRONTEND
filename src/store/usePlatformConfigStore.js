@@ -211,6 +211,9 @@ export const usePlatformConfigStore = create((set, get) => ({
         ...(normalized.registrationEnabled !== undefined
           ? { registrationEnabled: normalized.registrationEnabled === true }
           : {}),
+        ...(normalized.callsEnabled !== undefined
+          ? { callsEnabled: normalized.callsEnabled !== false }
+          : {}),
       };
       if (broadcast) {
         broadcastConfig(merged);

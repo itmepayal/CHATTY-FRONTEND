@@ -30,6 +30,7 @@ import {
 } from "lucide-react";
 import { useCall } from "../../context/CallContext";
 import { useChatStore } from "../../store/useChatStore";
+import { useCallingEnabled } from "../../hooks/useCallingEnabled";
 
 import { CALL_SPRING, formatCallTimer } from "./common/callTokens";
 import CallAvatar from "./common/CallAvatar";
@@ -87,6 +88,10 @@ const IncomingCall = ({
   const displayName = peer?.fullName || peer?.name || "Someone";
   const [showMessageMenu, setShowMessageMenu] = useState(false);
   const [customMsg, setCustomMsg] = useState("");
+  const {
+    canInitiate: isCallingEnabled,
+    tooltip: callingTooltip,
+  } = useCallingEnabled();
 
   const handleDeclineWithMessage = (text) => {
     if (!text?.trim()) return;
@@ -212,12 +217,13 @@ const IncomingCall = ({
             />
             <CallControlButton
               icon={isVideo ? Video : Phone}
-              label="Accept"
+              label={callingTooltip || "Accept"}
               variant="success"
               size="lg"
-              pulse
+              pulse={isCallingEnabled}
               pulseColor="bg-emerald-500/60"
-              onClick={onAccept}
+              disabled={!isCallingEnabled}
+              onClick={isCallingEnabled ? onAccept : undefined}
             />
           </div>
         </div>
@@ -230,6 +236,8 @@ const IncomingCall = ({
 /*  Call Waiting Overlay Banner                                       */
 /* ------------------------------------------------------------------ */
 const CallWaitingBanner = ({ waitingCall, onAccept, onReject }) => {
+  const { canInitiate: isCallingEnabled, tooltip: callingTooltip } =
+    useCallingEnabled();
   if (!waitingCall) return null;
   const displayName = waitingCall.peer?.name || "User";
 
@@ -267,8 +275,11 @@ const CallWaitingBanner = ({ waitingCall, onAccept, onReject }) => {
           </button>
           <button
             type="button"
-            onClick={onAccept}
-            className="flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 transition-colors shadow-md cursor-pointer"
+            disabled={!isCallingEnabled}
+            aria-disabled={!isCallingEnabled ? "true" : undefined}
+            title={callingTooltip || "Switch call"}
+            onClick={isCallingEnabled ? onAccept : undefined}
+            className="flex items-center gap-1 rounded-xl bg-emerald-600 px-3 py-1.5 text-xs font-semibold text-white hover:bg-emerald-500 transition-colors shadow-md cursor-pointer disabled:opacity-45 disabled:cursor-not-allowed"
           >
             <Phone className="size-3.5" />
             <span>Switch</span>

@@ -13,6 +13,8 @@ import { useChatStore } from "../../store/useChatStore";
 import { useContactStore } from "../../store/useContactStore";
 import { useAuthStore } from "../../store/useAuthStore";
 import { useCall } from "../../context/CallContext";
+import { useCallingEnabled, guardCallingAction } from "../../hooks/useCallingEnabled";
+import CallFeatureIcon from "../Call/common/CallFeatureIcon.jsx";
 import { CALL_SPRING } from "../Call/common/callTokens";
 
 const avatarSrc = (a) => (typeof a === "string" ? a : a?.url) || "/avatar.png";
@@ -27,6 +29,13 @@ export const NewCallModal = ({ open, onClose }) => {
   const authUser = useAuthStore((s) => s.authUser);
 
   const { startCall, status: callStatus } = useCall();
+  const {
+    canInitiate: isCallingEnabled,
+    isDisabled: isCallingDisabled,
+    isLoading: isCallingLoading,
+    tooltip: callingTooltip,
+  } = useCallingEnabled();
+  const callDisabled = !isCallingEnabled || callStatus !== "idle";
 
   // Close on Escape key
   useEffect(() => {
@@ -76,6 +85,7 @@ export const NewCallModal = ({ open, onClose }) => {
   }, [candidates, query, tab, onlineUsers]);
 
   const handleStartCall = (user, type) => {
+    if (!guardCallingAction()) return;
     onClose();
     startCall(
       {
@@ -228,23 +238,35 @@ export const NewCallModal = ({ open, onClose }) => {
                   <div className="flex items-center gap-1 shrink-0">
                     <button
                       type="button"
-                      disabled={callStatus !== "idle"}
+                      disabled={callDisabled}
+                      aria-disabled={callDisabled ? "true" : undefined}
                       onClick={() => handleStartCall(user, "audio")}
-                      className="flex size-8.5 items-center justify-center rounded-xl bg-primary/10 text-primary hover:bg-primary hover:text-white shadow-xs transition-all active:scale-95 disabled:opacity-40"
-                      title={`Voice call ${user.fullName || "User"}`}
+                      className="flex size-8.5 items-center justify-center rounded-xl bg-primary/10 text-primary hover:bg-primary hover:text-white shadow-xs transition-all active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-primary/10 disabled:hover:text-primary"
+                      title={callingTooltip || `Voice call ${user.fullName || "User"}`}
                       aria-label="Voice call"
                     >
-                      <Phone className="size-4" />
+                      <CallFeatureIcon
+                        type="audio"
+                        disabled={isCallingDisabled}
+                        loading={isCallingLoading}
+                        className="size-4"
+                      />
                     </button>
                     <button
                       type="button"
-                      disabled={callStatus !== "idle"}
+                      disabled={callDisabled}
+                      aria-disabled={callDisabled ? "true" : undefined}
                       onClick={() => handleStartCall(user, "video")}
-                      className="flex size-8.5 items-center justify-center rounded-xl bg-success/15 text-success hover:bg-success hover:text-white shadow-xs transition-all active:scale-95 disabled:opacity-40"
-                      title={`Video call ${user.fullName || "User"}`}
+                      className="flex size-8.5 items-center justify-center rounded-xl bg-success/15 text-success hover:bg-success hover:text-white shadow-xs transition-all active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-success/15 disabled:hover:text-success"
+                      title={callingTooltip || `Video call ${user.fullName || "User"}`}
                       aria-label="Video call"
                     >
-                      <Video className="size-4" />
+                      <CallFeatureIcon
+                        type="video"
+                        disabled={isCallingDisabled}
+                        loading={isCallingLoading}
+                        className="size-4"
+                      />
                     </button>
                   </div>
                 </div>

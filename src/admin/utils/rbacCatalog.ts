@@ -467,6 +467,15 @@ export const PERMISSION_CATALOG: Record<string, RbacPermissionDefinition> = {
     accessType: "read",
     category: "Audit & Security",
   },
+  "security.export": {
+    id: "security.export",
+    name: "Export Security Events",
+    description: "Export sanitized security event logs as CSV or JSON.",
+    module: "security",
+    risk: "high",
+    accessType: "read",
+    category: "Audit & Security",
+  },
   "security.manage": {
     id: "security.manage",
     name: "Manage Security Controls",

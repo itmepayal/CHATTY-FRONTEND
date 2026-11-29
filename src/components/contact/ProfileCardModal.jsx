@@ -33,6 +33,8 @@ import { useAuthStore } from "../../store/useAuthStore";
 import { useContactStore } from "../../store/useContactStore";
 import { useChatStore } from "../../store/useChatStore";
 import { useCall } from "../../context/CallContext";
+import { useCallingEnabled, guardCallingAction } from "../../hooks/useCallingEnabled";
+import CallFeatureIcon from "../Call/common/CallFeatureIcon.jsx";
 import { customToast as toast } from "../toast";
 import QRCodeModal from "./QRCodeModal";
 import ReportUserModal from "./ReportUserModal";
@@ -59,6 +61,12 @@ export const ProfileCardModal = ({ open, onClose, user }) => {
   } = useContactStore();
   const { setSelectedUser } = useChatStore();
   const { startCall } = useCall();
+  const {
+    canInitiate: isCallingEnabled,
+    isDisabled: isCallingDisabled,
+    isLoading: isCallingLoading,
+    tooltip: callingTooltip,
+  } = useCallingEnabled();
 
   const userId = user?.id || user?._id;
   const isMe = String(userId) === String(authUser?.id || authUser?._id);
@@ -132,6 +140,7 @@ export const ProfileCardModal = ({ open, onClose, user }) => {
   };
 
   const handleCall = (type = "audio") => {
+    if (!guardCallingAction()) return;
     if (relationshipState !== "ACCEPTED") {
       toast.error("You must become contacts before calling.");
       return;
@@ -618,18 +627,34 @@ export const ProfileCardModal = ({ open, onClose, user }) => {
                     <div className="grid grid-cols-4 gap-1.5 w-full">
                       <button
                         type="button"
+                        disabled={!isCallingEnabled}
+                        aria-disabled={!isCallingEnabled ? "true" : undefined}
+                        title={callingTooltip || "Audio call"}
                         onClick={() => handleCall("audio")}
-                        className="btn btn-sm btn-outline rounded-xl flex flex-col h-auto py-2 gap-1"
+                        className="btn btn-sm btn-outline rounded-xl flex flex-col h-auto py-2 gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
                       >
-                        <Phone className="size-4" />
+                        <CallFeatureIcon
+                          type="audio"
+                          disabled={isCallingDisabled}
+                          loading={isCallingLoading}
+                          className="size-4"
+                        />
                         <span className="text-[10px]">Audio</span>
                       </button>
                       <button
                         type="button"
+                        disabled={!isCallingEnabled}
+                        aria-disabled={!isCallingEnabled ? "true" : undefined}
+                        title={callingTooltip || "Video call"}
                         onClick={() => handleCall("video")}
-                        className="btn btn-sm btn-outline rounded-xl flex flex-col h-auto py-2 gap-1"
+                        className="btn btn-sm btn-outline rounded-xl flex flex-col h-auto py-2 gap-1 disabled:opacity-50 disabled:cursor-not-allowed"
                       >
-                        <Video className="size-4" />
+                        <CallFeatureIcon
+                          type="video"
+                          disabled={isCallingDisabled}
+                          loading={isCallingLoading}
+                          className="size-4"
+                        />
                         <span className="text-[10px]">Video</span>
                       </button>
                       <button

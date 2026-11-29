@@ -24,6 +24,11 @@ import {
 } from "../lib/liveCaptions";
 import { NetworkQualityMonitor } from "../lib/networkMonitor";
 import { customToast as toast } from "../components/toast/customToastService";
+import { usePlatformConfigStore } from "../store/usePlatformConfigStore";
+import {
+  CALLING_DISABLED_MESSAGE,
+  guardCallingAction,
+} from "../hooks/useCallingEnabled";
 
 const DEFAULT_ICE_SERVERS = [
   { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
@@ -641,6 +646,7 @@ export function CallProvider({ socket, children }) {
 
   const startCall = useCallback(
     async (peer, type = "audio") => {
+      if (!guardCallingAction()) return;
       if (stateRef.current.status !== "idle") return;
       const targetId = typeof peer === "string" ? peer : peer?.id || peer?._id;
       if (!targetId) {
@@ -675,6 +681,7 @@ export function CallProvider({ socket, children }) {
               offline: "User is offline",
               busy: "User is busy on another call",
               "not-allowed": "You can't call this user",
+              "calls-disabled": CALLING_DISABLED_MESSAGE,
             }[res?.reason] || "Call failed";
           cleanup(msg);
           return;
@@ -687,6 +694,11 @@ export function CallProvider({ socket, children }) {
 
   const acceptCall = useCallback(async () => {
     const { callId, type } = stateRef.current;
+    if (!guardCallingAction()) {
+      if (callId) socket?.emit("call:reject", { callId, reason: "calls-disabled" });
+      cleanup();
+      return;
+    }
     if (!callId) return;
     try {
       await getMedia(type, selectedAudioInput || null);
@@ -1552,6 +1564,11 @@ export function CallProvider({ socket, children }) {
   // Call Waiting Actions
   const acceptWaitingCall = useCallback(async () => {
     if (!waitingCall) return;
+    if (!guardCallingAction()) {
+      socket?.emit("call:reject", { callId: waitingCall.callId, reason: "calls-disabled" });
+      setWaitingCall(null);
+      return;
+    }
     const newCall = { ...waitingCall };
     setWaitingCall(null);
 
@@ -1600,6 +1617,12 @@ export function CallProvider({ socket, children }) {
     };
 
     const onIncoming = ({ callId, from, fromName, type, silenced, avatar }) => {
+      if (usePlatformConfigStore.getState().config?.callsEnabled === false) {
+        if (callId) {
+          socket.emit("call:reject", { callId, reason: "calls-disabled" });
+        }
+        return;
+      }
       if (stateRef.current.status !== "idle") return;
       setCall({
         ...initialState,
@@ -1853,17 +1876,19 @@ export function CallProvider({ socket, children }) {
       }
       if (callId !== stateRef.current.callId) return;
       const msg =
-        status === "rejected"
-          ? reason === "busy"
-            ? "User is busy"
-            : reason === "declined-with-message"
-              ? "Call declined with message"
-              : "Call declined"
-          : status === "missed"
-            ? "No answer"
-            : reason === "disconnected"
-              ? "Call disconnected"
-              : "";
+        reason === "calls-disabled-by-admin" || reason === "calls-disabled"
+          ? CALLING_DISABLED_MESSAGE
+          : status === "rejected"
+            ? reason === "busy"
+              ? "User is busy"
+              : reason === "declined-with-message"
+                ? "Call declined with message"
+                : "Call declined"
+            : status === "missed"
+              ? "No answer"
+              : reason === "disconnected"
+                ? "Call disconnected"
+                : "";
       cleanup(msg);
     };
 
@@ -1959,6 +1984,19 @@ export function CallProvider({ socket, children }) {
       socket.off("connect", onSocketConnect);
     };
   }, [socket, createPeer, flushIce, setCall, cleanup, waitingCall, authUserId]);
+
+  const callsEnabled = usePlatformConfigStore(
+    (s) => s.config?.callsEnabled ?? null,
+  );
+  useEffect(() => {
+    if (callsEnabled !== false) return;
+    if (waitingCall) {
+      setWaitingCall(null);
+    }
+    if (stateRef.current.status !== "idle") {
+      cleanup(CALLING_DISABLED_MESSAGE);
+    }
+  }, [callsEnabled, waitingCall, cleanup]);
 
   // Duration Timer (Ticks only when connected and NOT held)
   useEffect(() => {

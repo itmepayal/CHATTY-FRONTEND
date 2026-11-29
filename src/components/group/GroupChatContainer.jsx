@@ -91,6 +91,8 @@ import VideoRecorderModal from "./VideoRecorderModal.jsx";
 import { useCall } from "../../context/CallContext";
 import { useGroupCallStore } from "../../store/useGroupCallStore";
 import { useGroupCallHistoryStore } from "../../store/useGroupCallHistoryStore";
+import { useCallingEnabled } from "../../hooks/useCallingEnabled";
+import CallFeatureIcon from "../Call/common/CallFeatureIcon.jsx";
 import GroupCallBanner from "./GroupCallBanner.jsx";
 import GroupChatHeader from "./GroupChatHeader.jsx";
 import MessageComposer from "../Chat/Common/MessageComposer.jsx";
@@ -1173,7 +1175,17 @@ const describeCall = (c) => {
   };
 };
 
-const GroupCallLog = ({ item, prev, onCallBack, disabled, s, cs }) => {
+const GroupCallLog = ({
+  item,
+  prev,
+  onCallBack,
+  disabled,
+  callingDisabled = false,
+  callingLoading = false,
+  callingTooltip = null,
+  s,
+  cs,
+}) => {
   const c = item.call;
   const { Icon, tone, title, sub } = describeCall(c);
   const showDay = !prev?.createdAt || !sameDay(prev.createdAt, item.createdAt);
@@ -1208,17 +1220,19 @@ const GroupCallLog = ({ item, prev, onCallBack, disabled, s, cs }) => {
           </div>
           <button
             type="button"
-            className="btn btn-ghost btn-xs btn-circle shrink-0 text-primary"
-            onClick={onCallBack}
+            className="btn btn-ghost btn-xs btn-circle shrink-0 text-primary disabled:opacity-45 disabled:cursor-not-allowed"
+            onClick={disabled ? undefined : onCallBack}
             disabled={disabled}
+            aria-disabled={disabled ? "true" : undefined}
             aria-label="Call again"
-            title="Call again"
+            title={callingTooltip || "Call again"}
           >
-            {c.type === "video" ? (
-              <Video className="size-4" />
-            ) : (
-              <Phone className="size-4" />
-            )}
+            <CallFeatureIcon
+              type={c.type === "video" ? "video" : "audio"}
+              disabled={callingDisabled}
+              loading={callingLoading}
+              className="size-4"
+            />
           </button>
         </div>
       </div>
@@ -1784,8 +1798,15 @@ const GroupChatContainer = ({ onToggleInfo, onManage, isInfoOpen = false }) => {
   const hasActiveGroupCall = useGroupCallStore((st) =>
     Boolean(st.activeByGroup[String(selectedGroup?.id)]),
   );
-  // can't start while: in a 1:1 call, in a group call, or this group already has a call
+  // can't start while: in a 1:1 call, in a group call, this group already has a call, or calling is disabled
+  const {
+    canInitiate: isCallingEnabled,
+    isDisabled: isCallingDisabled,
+    isLoading: isCallingLoading,
+    tooltip: callingTooltip,
+  } = useCallingEnabled();
   const callBlocked =
+    !isCallingEnabled ||
     oneToOneStatus !== "idle" ||
     groupCallStatus !== "idle" ||
     hasActiveGroupCall;
@@ -3423,6 +3444,9 @@ const GroupChatContainer = ({ onToggleInfo, onManage, isInfoOpen = false }) => {
                   s={s}
                   cs={cs}
                   disabled={callBlocked}
+                  callingDisabled={isCallingDisabled}
+                  callingLoading={isCallingLoading}
+                  callingTooltip={callingTooltip}
                   onCallBack={() =>
                     startGroupCall(group.id, item.call.type, group.name)
                   }

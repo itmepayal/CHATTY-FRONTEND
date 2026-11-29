@@ -39,9 +39,11 @@ export interface AdminInvitationItem {
   email: string;
   roles: AdminRole[];
   permissions: string[];
-  status: "pending" | "accepted" | "revoked" | "expired" | "delivery_failed";
-  deliveryStatus: "sent" | "failed" | "pending";
+  status: "pending" | "pending_delivery" | "accepted" | "revoked" | "expired" | "delivery_failed";
+  deliveryStatus: "sent" | "pending_delivery" | "failed" | "pending";
+  deliveryErrorCode?: string | null;
   deliveryError?: string | null;
+  deliveryAttempts?: number;
   expiresAt: string;
   createdAt: string;
   invitedBy?: { _id?: string; fullName?: string; email?: string } | null;
@@ -208,16 +210,21 @@ export interface ModerationReportItem {
 export interface AdminAuditLogEntry {
   id?: string;
   _id: string;
-  actorId: string;
-  actorEmail?: string;
-  actorRole?: string;
+  actorId: string | null;
+  actorEmail?: string | null;
+  actorRole?: string | null;
   action: string;
   targetType: string;
   targetId?: string | null;
   reason?: string | null;
+  description?: string | null;
   metadata?: Record<string, unknown>;
+  previousState?: Record<string, unknown> | null;
+  newState?: Record<string, unknown> | null;
+  failureCode?: string | null;
   ip?: string | null;
-  status: "success" | "failure";
+  userAgentSummary?: string | null;
+  status: "success" | "failure" | "denied";
   createdAt: string;
 }
 
@@ -225,13 +232,41 @@ export interface SecurityEventItem {
   id?: string;
   _id: string;
   type: string;
-  severity: "low" | "medium" | "high" | "critical";
+  label?: string;
+  category?: string;
+  description?: string;
+  severity: "info" | "low" | "medium" | "high" | "critical";
+  actorType?: "admin" | "user" | "anonymous" | "system";
   userId?: string | null;
   email?: string | null;
   ip?: string | null;
+  userAgentSummary?: string | null;
   path?: string | null;
+  method?: string | null;
+  targetId?: string | null;
+  targetType?: string | null;
+  count?: number;
+  firstSeen?: string;
+  lastSeen?: string;
   details?: Record<string, unknown>;
   createdAt: string;
+}
+
+export interface SecuritySummaryResponse {
+  period: "24h" | "7d";
+  generatedAt: string;
+  securityEvents: number;
+  highCriticalEvents: number;
+  adminTwoFactor: {
+    totalActiveAdmins: number;
+    enrolledCount: number;
+    without2faCount: number;
+    pendingInvitationsCount: number;
+  };
+  revokedSessions: number;
+  requireAdmin2FA: boolean;
+  severityBreakdown: Record<string, number>;
+  categoryBreakdown: Record<string, number>;
 }
 
 export interface RealtimeAdminFeedEvent {

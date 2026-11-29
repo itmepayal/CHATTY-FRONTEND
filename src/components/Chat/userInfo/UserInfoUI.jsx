@@ -63,7 +63,9 @@ export const Stat = ({ icon: Icon, value, label }) => (
 
 export const ActionButton = ({
   icon: Icon,
+  iconElement = null,
   label,
+  title,
   active,
   onClick,
   filled,
@@ -73,9 +75,11 @@ export const ActionButton = ({
 }) => (
   <button
     type="button"
-    onClick={onClick}
+    onClick={disabled || loading ? undefined : onClick}
     disabled={disabled || loading}
+    aria-disabled={disabled || loading ? "true" : undefined}
     aria-pressed={active}
+    title={title || label}
     className={`flex flex-col items-center justify-center gap-1.5 rounded-xl p-2.5 text-xs font-medium transition-all disabled:cursor-not-allowed disabled:opacity-50 ${
       active
         ? danger
@@ -88,6 +92,8 @@ export const ActionButton = ({
   >
     {loading ? (
       <Loader2 className="size-4 sm:size-5 animate-spin" />
+    ) : iconElement ? (
+      iconElement
     ) : (
       <Icon
         className={`size-4 sm:size-5 ${active && filled ? "fill-current" : ""}`}

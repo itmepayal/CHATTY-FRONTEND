@@ -593,12 +593,14 @@ export const adminApi = {
 
   // Stickers (reuses existing /stickers/admin endpoints)
   async getStickerMarketplace(
-    params?: Record<string, string | number | undefined>,
+    params?: Record<string, string | number | boolean | undefined>,
+    signal?: AbortSignal,
   ) {
     const res = await axiosInstance.get("/stickers/packs", {
       params,
       withCredentials: true,
       headers: authHeaders(),
+      signal,
     });
     return unwrap<Record<string, any>>(res);
   },
@@ -635,8 +637,20 @@ export const adminApi = {
     return unwrap<Record<string, any>>(res);
   },
 
+  async scanStickerIntegrity() {
+    const res = await axiosInstance.post(
+      "/stickers/admin/integrity/scan",
+      {},
+      {
+        withCredentials: true,
+        headers: authHeaders(),
+      },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
   async getStickerCategories() {
-    const res = await axiosInstance.get("/stickers/categories", {
+    const res = await axiosInstance.get("/stickers/admin/categories", {
       withCredentials: true,
       headers: authHeaders(),
     });
@@ -649,11 +663,46 @@ export const adminApi = {
     description?: string;
     icon?: string;
     displayOrder?: number;
+    isActive?: boolean;
   }) {
     const res = await axiosInstance.post(
       "/stickers/admin/categories",
       payload,
       {
+        withCredentials: true,
+        headers: authHeaders(),
+      },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async updateStickerCategory(
+    categoryId: string,
+    payload: {
+      name?: string;
+      slug?: string;
+      description?: string;
+      icon?: string;
+      displayOrder?: number;
+      isActive?: boolean;
+    },
+  ) {
+    const res = await axiosInstance.patch(
+      `/stickers/admin/categories/${categoryId}`,
+      payload,
+      {
+        withCredentials: true,
+        headers: authHeaders(),
+      },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async deleteStickerCategory(categoryId: string, reassignTo?: string) {
+    const res = await axiosInstance.delete(
+      `/stickers/admin/categories/${categoryId}`,
+      {
+        params: reassignTo ? { reassignTo } : undefined,
         withCredentials: true,
         headers: authHeaders(),
       },
@@ -676,37 +725,219 @@ export const adminApi = {
     return unwrap<Record<string, any>>(res);
   },
 
-  // Audit, Security, System Health, Roles, Settings
-  async listAuditLogs(params: Record<string, string | number | undefined>) {
-    const res = await axiosInstance.get("/admin/audit-logs", {
+  async updateStickerPack(
+    packId: string,
+    payload: Record<string, unknown>,
+  ) {
+    const res = await axiosInstance.patch(
+      `/stickers/admin/packs/${packId}`,
+      payload,
+      {
+        withCredentials: true,
+        headers: authHeaders(),
+      },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async deleteStickerPack(packId: string) {
+    const res = await axiosInstance.delete(
+      `/stickers/admin/packs/${packId}`,
+      {
+        withCredentials: true,
+        headers: authHeaders(),
+      },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async getDisabledStickerPacks(
+    params?: Record<string, string | number | undefined>,
+    signal?: AbortSignal,
+  ) {
+    const res = await axiosInstance.get("/stickers/admin/disabled-packs", {
       params,
       withCredentials: true,
       headers: authHeaders(),
+      signal,
     });
     return unwrap<Record<string, any>>(res);
   },
 
+  async disableStickerPack(
+    packId: string,
+    payload: { reason: string; notes?: string },
+  ) {
+    const res = await axiosInstance.post(
+      `/stickers/admin/packs/${packId}/disable`,
+      payload,
+      {
+        withCredentials: true,
+        headers: authHeaders(),
+      },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async restoreStickerPack(
+    packId: string,
+    payload?: { notes?: string },
+  ) {
+    const res = await axiosInstance.post(
+      `/stickers/admin/packs/${packId}/restore`,
+      payload || {},
+      {
+        withCredentials: true,
+        headers: authHeaders(),
+      },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async bulkRestoreStickerPacks(packIds: string[], notes?: string) {
+    const res = await axiosInstance.post(
+      "/stickers/admin/packs/bulk-restore",
+      { packIds, notes },
+      {
+        withCredentials: true,
+        headers: authHeaders(),
+      },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  // Audit, Security, System Health, Roles, Settings
+  async listAuditLogs(
+    params: Record<string, string | number | undefined>,
+    signal?: AbortSignal,
+  ) {
+    const res = await axiosInstance.get("/admin/audit-logs", {
+      params,
+      withCredentials: true,
+      headers: authHeaders(),
+      signal,
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async exportAuditLogs(
+    params: Record<string, string | number | boolean | undefined>,
+  ): Promise<Blob> {
+    const res = await axiosInstance.get("/admin/audit-logs/export", {
+      params,
+      withCredentials: true,
+      headers: authHeaders(),
+      responseType: "blob",
+    });
+    return res.data as Blob;
+  },
+
   async getSecurityOverview(
     params: Record<string, string | number | undefined>,
+    signal?: AbortSignal,
   ) {
     const res = await axiosInstance.get("/admin/security", {
       params,
       withCredentials: true,
       headers: authHeaders(),
+      signal,
     });
     return unwrap<Record<string, any>>(res);
   },
 
-  async getSystemHealth() {
+  async getSecuritySummary(
+    period: "24h" | "7d" = "24h",
+    signal?: AbortSignal,
+  ) {
+    const res = await axiosInstance.get("/admin/security/summary", {
+      params: { period },
+      withCredentials: true,
+      headers: authHeaders(),
+      signal,
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async getSecurityEvents(
+    params: Record<string, string | number | undefined>,
+    signal?: AbortSignal,
+  ) {
+    const res = await axiosInstance.get("/admin/security/events", {
+      params,
+      withCredentials: true,
+      headers: authHeaders(),
+      signal,
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async exportSecurityEvents(
+    params: Record<string, string | number | boolean | undefined>,
+  ): Promise<Blob> {
+    const res = await axiosInstance.get("/admin/security/export", {
+      params,
+      withCredentials: true,
+      headers: authHeaders(),
+      responseType: "blob",
+    });
+    return res.data as Blob;
+  },
+
+  async getSystemHealth(signal?: AbortSignal) {
     const res = await axiosInstance.get("/admin/system/health", {
       withCredentials: true,
       headers: authHeaders(),
+      signal,
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async probeSystemHealth(signal?: AbortSignal) {
+    const res = await axiosInstance.post(
+      "/admin/system/health/probe",
+      {},
+      {
+        withCredentials: true,
+        headers: authHeaders(),
+        signal,
+      },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async getSystemHealthHistory(signal?: AbortSignal) {
+    const res = await axiosInstance.get("/admin/system/health/history", {
+      withCredentials: true,
+      headers: authHeaders(),
+      signal,
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async getSystemHealthIncidents(signal?: AbortSignal) {
+    const res = await axiosInstance.get("/admin/system/health/incidents", {
+      withCredentials: true,
+      headers: authHeaders(),
+      signal,
     });
     return unwrap<Record<string, any>>(res);
   },
 
   async getRolesMatrix() {
     const res = await axiosInstance.get("/admin/rbac/matrix", {
+      withCredentials: true,
+      headers: authHeaders(),
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async simulateRbacPolicy(payload: {
+    roles: string[];
+    permission?: string | null;
+    explicitDenies?: string[];
+    explicitGrants?: string[];
+  }) {
+    const res = await axiosInstance.post("/admin/rbac/simulate", payload, {
       withCredentials: true,
       headers: authHeaders(),
     });
@@ -772,6 +1003,23 @@ export const adminApi = {
 
   async cancelAdminInvitation(invitationId: string) {
     const res = await axiosInstance.delete(`/admin/admin-invitations/${invitationId}`, {
+      withCredentials: true,
+      headers: authHeaders(),
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async copyAdminInviteLink(invitationId: string) {
+    const res = await axiosInstance.post(
+      `/admin/admin-invitations/${invitationId}/copy-link`,
+      {},
+      { withCredentials: true, headers: authHeaders() },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async getEmailHealth() {
+    const res = await axiosInstance.get("/admin/email/health", {
       withCredentials: true,
       headers: authHeaders(),
     });

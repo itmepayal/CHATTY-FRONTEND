@@ -1,5 +1,9 @@
 import { create } from "zustand";
-import { adminApi, setStoredAdminToken } from "../services/adminApi";
+import {
+  adminApi,
+  getStoredAdminToken,
+  setStoredAdminToken,
+} from "../services/adminApi";
 import { resolvePostLoginDestination } from "../utils/postLoginRedirect";
 import type {
   AdminUserProfile,
@@ -70,12 +74,18 @@ export const useAdminStore = create<AdminStoreState>((set, get) => ({
   dashboardError: null,
 
   checkAdminAuth: async () => {
+    const token = getStoredAdminToken();
+    if (!token) {
+      set({ adminUser: null, isCheckingAuth: false });
+      return null;
+    }
     set({ isCheckingAuth: true, authError: null });
     try {
       const { admin } = await adminApi.me();
       set({ adminUser: admin, isCheckingAuth: false });
       return admin;
     } catch {
+      setStoredAdminToken(null);
       set({ adminUser: null, isCheckingAuth: false });
       return null;
     }

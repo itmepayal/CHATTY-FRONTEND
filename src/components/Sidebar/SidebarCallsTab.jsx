@@ -37,6 +37,8 @@ import {
 import { useCallHistoryStore } from "../../store/useCallHistoryStore.js";
 import { useAuthStore } from "../../store/useAuthStore.js";
 import { useCall } from "../../context/CallContext.jsx";
+import { useCallingEnabled, guardCallingAction } from "../../hooks/useCallingEnabled.js";
+import CallFeatureIcon from "../Call/common/CallFeatureIcon.jsx";
 import CallDetailsModal from "../modal/CallDetailsModal.jsx";
 
 /* ------------------------------------------------------------------ */
@@ -129,6 +131,13 @@ export const SidebarCallsTab = ({
 
   const onlineUsers = useAuthStore((s) => s.onlineUsers);
   const { startCall, status: callStatus } = useCall();
+  const {
+    canInitiate: isCallingEnabled,
+    isDisabled: isCallingDisabled,
+    isLoading: isCallingLoading,
+    tooltip: callingTooltip,
+  } = useCallingEnabled();
+  const callDisabled = !isCallingEnabled || callStatus !== "idle";
 
   // Active context menu tracking (callId or null)
   const [openMenuCallId, setOpenMenuCallId] = useState(null);
@@ -582,9 +591,11 @@ export const SidebarCallsTab = ({
                       {call.otherId && (
                         <button
                           type="button"
-                          disabled={callStatus !== "idle"}
+                          disabled={callDisabled}
+                          aria-disabled={callDisabled ? "true" : undefined}
                           onClick={(e) => {
                             e.stopPropagation();
+                            if (!guardCallingAction()) return;
                             startCall(
                               {
                                 id: call.otherId,
@@ -594,11 +605,19 @@ export const SidebarCallsTab = ({
                               call.video ? "video" : "audio",
                             );
                           }}
-                          className="flex size-8 items-center justify-center rounded-xl bg-primary/10 text-primary hover:bg-primary hover:text-white shadow-2xs transition-all active:scale-95 disabled:opacity-30 cursor-pointer"
-                          title={call.video ? `Video call ${call.name}` : `Voice call ${call.name}`}
+                          className="flex size-8 items-center justify-center rounded-xl bg-primary/10 text-primary hover:bg-primary hover:text-white shadow-2xs transition-all active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-primary/10 disabled:hover:text-primary cursor-pointer"
+                          title={
+                            callingTooltip ||
+                            (call.video ? `Video call ${call.name}` : `Voice call ${call.name}`)
+                          }
                           aria-label={call.video ? "Video call" : "Voice call"}
                         >
-                          <TypeIcon className="size-4" />
+                          <CallFeatureIcon
+                            type={call.video ? "video" : "audio"}
+                            disabled={isCallingDisabled}
+                            loading={isCallingLoading}
+                            className="size-4"
+                          />
                         </button>
                       )}
 
@@ -626,8 +645,11 @@ export const SidebarCallsTab = ({
                             <>
                               <button
                                 type="button"
-                                disabled={callStatus !== "idle"}
+                                disabled={callDisabled}
+                                aria-disabled={callDisabled ? "true" : undefined}
+                                title={callingTooltip || "Voice Call"}
                                 onClick={() => {
+                                  if (!guardCallingAction()) return;
                                   setOpenMenuCallId(null);
                                   startCall(
                                     {
@@ -638,16 +660,24 @@ export const SidebarCallsTab = ({
                                     "audio",
                                   );
                                 }}
-                                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-xs text-base-content hover:bg-base-200 transition-colors disabled:opacity-40"
+                                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-xs text-base-content hover:bg-base-200 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
                               >
-                                <Phone className="size-3.5 text-primary" />
+                                <CallFeatureIcon
+                                  type="audio"
+                                  disabled={isCallingDisabled}
+                                  loading={isCallingLoading}
+                                  className="size-3.5 text-primary"
+                                />
                                 <span>Voice Call</span>
                               </button>
 
                               <button
                                 type="button"
-                                disabled={callStatus !== "idle"}
+                                disabled={callDisabled}
+                                aria-disabled={callDisabled ? "true" : undefined}
+                                title={callingTooltip || "Video Call"}
                                 onClick={() => {
+                                  if (!guardCallingAction()) return;
                                   setOpenMenuCallId(null);
                                   startCall(
                                     {
@@ -658,9 +688,14 @@ export const SidebarCallsTab = ({
                                     "video",
                                   );
                                 }}
-                                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-xs text-base-content hover:bg-base-200 transition-colors disabled:opacity-40"
+                                className="flex w-full items-center gap-2.5 rounded-xl px-2.5 py-1.5 text-xs text-base-content hover:bg-base-200 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
                               >
-                                <Video className="size-3.5 text-success" />
+                                <CallFeatureIcon
+                                  type="video"
+                                  disabled={isCallingDisabled}
+                                  loading={isCallingLoading}
+                                  className="size-3.5 text-success"
+                                />
                                 <span>Video Call</span>
                               </button>
                             </>

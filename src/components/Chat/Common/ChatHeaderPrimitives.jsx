@@ -233,7 +233,9 @@ export const ChatHeaderActions = ({ children, className = "" }) => (
 
 export const ChatHeaderActionButton = ({
   icon: Icon,
+  iconElement = null,
   label,
+  title,
   onClick,
   disabled = false,
   danger = false,
@@ -244,16 +246,19 @@ export const ChatHeaderActionButton = ({
     whileHover={!disabled ? { scale: 1.08 } : {}}
     whileTap={!disabled ? { scale: 0.92 } : {}}
     transition={BUTTON_SPRING}
-    onClick={onClick}
+    onClick={disabled ? undefined : onClick}
     disabled={disabled}
+    aria-disabled={disabled ? "true" : undefined}
     aria-label={label}
-    title={label}
-    className={`btn btn-ghost btn-circle btn-sm size-8 sm:size-9 min-h-[32px] min-w-[32px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center transition-all cursor-pointer ${
+    title={title || label}
+    className={`btn btn-ghost btn-circle btn-sm size-8 sm:size-9 min-h-[32px] min-w-[32px] sm:min-h-[36px] sm:min-w-[36px] flex items-center justify-center transition-all ${
       danger
         ? "text-base-content/70 hover:bg-error/10 hover:text-error"
         : "text-base-content/70 hover:bg-primary/10 hover:text-primary"
-    } ${disabled ? "opacity-40 cursor-not-allowed" : ""} ${className}`}
+    } ${disabled ? "opacity-45 cursor-not-allowed" : "cursor-pointer"} ${className}`}
   >
-    <Icon className="size-3.5 sm:size-4 shrink-0" aria-hidden="true" />
+    {iconElement || (
+      <Icon className="size-3.5 sm:size-4 shrink-0" aria-hidden="true" />
+    )}
   </motion.button>
 );

@@ -15,6 +15,8 @@ const BADGE_VARIANTS: Record<string, { badge: string; dot: string }> = {
   success: { badge: "bg-success/12 text-success border-success/25", dot: "bg-success" },
   sent: { badge: "bg-success/12 text-success border-success/25", dot: "bg-success" },
   reviewed: { badge: "bg-info/12 text-info border-info/25", dot: "bg-info" },
+  info: { badge: "bg-info/12 text-info border-info/25", dot: "bg-info" },
+  low: { badge: "bg-base-200 text-base-content/80 border-base-300", dot: "bg-base-content/50" },
   medium: { badge: "bg-info/12 text-info border-info/25", dot: "bg-info" },
   action_taken: { badge: "bg-warning/12 text-warning border-warning/30", dot: "bg-warning" },
   under_review: { badge: "bg-warning/12 text-warning border-warning/30", dot: "bg-warning" },
@@ -27,9 +29,13 @@ const BADGE_VARIANTS: Record<string, { badge: string; dot: string }> = {
   rejected: { badge: "bg-error/12 text-error border-error/25", dot: "bg-error" },
   failed: { badge: "bg-error/12 text-error border-error/25", dot: "bg-error" },
   failure: { badge: "bg-error/12 text-error border-error/25", dot: "bg-error" },
+  denied: { badge: "bg-error/12 text-error border-error/25", dot: "bg-error" },
   revoked: { badge: "bg-error/12 text-error border-error/25", dot: "bg-error" },
   disconnected: { badge: "bg-error/12 text-error border-error/25", dot: "bg-error" },
+  down: { badge: "bg-error/12 text-error border-error/25", dot: "bg-error" },
   critical: { badge: "bg-error/12 text-error border-error/25", dot: "bg-error" },
+  pending_delivery: { badge: "bg-warning/12 text-warning border-warning/30", dot: "bg-warning" },
+  not_configured: { badge: "bg-base-200 text-base-content/65 border-base-300", dot: "bg-base-content/40" },
 };
 
 export const AdminStatusBadge: React.FC<AdminStatusBadgeProps> = ({
