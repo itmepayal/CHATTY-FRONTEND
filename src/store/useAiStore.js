@@ -1,6 +1,27 @@
 import { create } from "zustand";
 import { customToast as toast } from "../components/toast/customToastService.js";
 import { axiosInstance } from "../lib/axios.js";
+import { SOCKET_URL } from "../config/env.config.js";
+
+const resolveMediaUrl = (rawUrl) => {
+  if (!rawUrl || typeof rawUrl !== "string") return "";
+  if (rawUrl.startsWith("data:") || /^https?:\/\//i.test(rawUrl)) {
+    return rawUrl;
+  }
+  const base = (SOCKET_URL || "http://localhost:8080").replace(/\/+$/, "");
+  return rawUrl.startsWith("/") ? `${base}${rawUrl}` : `${base}/${rawUrl}`;
+};
+
+const normalizeImageDto = (item) => {
+  if (!item) return null;
+  const resolved = resolveMediaUrl(item.imageUrl || item.url || "");
+  return {
+    ...item,
+    id: item.id || item._id || item.publicId,
+    imageUrl: resolved,
+    url: resolved,
+  };
+};
 
 export const AI_MAX_TEXT_LENGTH = 2000;
 export const AI_CHAT_MAX_LENGTH = 400;
@@ -212,19 +233,195 @@ export const useAiStore = create((set, get) => ({
     }
   },
 
-  generateImage: async ({ prompt, style = "digital_art", aspectRatio = "1:1" }) => {
-    set({ isLoading: true, activeAction: "image" });
+  recentImagesLoading: false,
+  imageJobStatus: null,
+  generateImage: async ({
+    prompt,
+    style = "digital-art",
+    aspectRatio = "1:1",
+    quality = "balanced",
+    forceRegenerate = false,
+    signal,
+  }) => {
+    const cleanPrompt = String(prompt || "").trim();
+    if (!cleanPrompt) {
+      toast.error("Please enter a prompt first.");
+      return null;
+    }
+    set({
+      isLoading: true,
+      activeAction: "image",
+      imageJobStatus: { status: "PENDING", queuePosition: null, waitTimeSec: null },
+    });
     try {
-      const res = await axiosInstance.post("/ai/image/generate", { prompt, style, aspectRatio });
-      const img = unwrap(res);
-      set((s) => ({ generatedImages: [img, ...s.generatedImages] }));
-      toast.success("Image created in AI Studio!");
+      const startRes = await axiosInstance.post(
+        "/ai/image/generate",
+        {
+          prompt: cleanPrompt,
+          style,
+          aspectRatio,
+          quality,
+          forceRegenerate,
+          async: true,
+        },
+        { signal, timeout: 15000 },
+      );
+      const startData = unwrap(startRes);
+
+      let img = null;
+      if (startData?.jobId) {
+        const jobId = startData.jobId;
+        set({
+          imageJobStatus: {
+            jobId,
+            status: startData.status || "PENDING",
+            queuePosition: startData.queuePosition ?? null,
+            waitTimeSec: startData.waitTimeSec ?? null,
+          },
+        });
+
+        const deadline = Date.now() + 130000;
+        while (Date.now() < deadline) {
+          if (signal?.aborted) {
+            await axiosInstance.post(`/ai/image/cancel/${jobId}`).catch(() => {});
+            return null;
+          }
+          const statusRes = await axiosInstance.get(`/ai/image/status/${jobId}`, {
+            signal,
+            timeout: 15000,
+          });
+          const job = unwrap(statusRes);
+          set({
+            imageJobStatus: {
+              jobId,
+              status: job.status,
+              queuePosition: job.queuePosition ?? null,
+              waitTimeSec: job.waitTimeSec ?? null,
+            },
+          });
+
+          if (job.status === "COMPLETED" && job.result) {
+            img = normalizeImageDto(job.result);
+            break;
+          }
+          if (job.status === "FAILED") {
+            toast.error(job.failureReason || "Image generation failed.");
+            return null;
+          }
+          if (job.status === "CANCELLED") {
+            toast("Image generation cancelled.");
+            return null;
+          }
+
+          const delayMs = Math.min(
+            3500,
+            Math.max(1200, Math.round((Number(job.waitTimeSec) || 3) * 300)),
+          );
+          await new Promise((r) => setTimeout(r, delayMs));
+        }
+
+        if (!img) {
+          toast.error("Image generation timed out in worker queue.");
+          return null;
+        }
+      } else {
+        img = normalizeImageDto(startData);
+      }
+
+      if (!img?.imageUrl || !/^https:\/\//i.test(img.imageUrl)) {
+        toast.error("Image generation did not return a valid image URL.");
+        return null;
+      }
+      set((s) => ({
+        generatedImages: [
+          img,
+          ...s.generatedImages.filter((x) => (x.id || x._id) !== img.id),
+        ].slice(0, 12),
+      }));
+      toast.success(
+        img.deduplicated ? "Loaded recent identical creation!" : "Image created in AI Studio!",
+      );
       return img;
     } catch (e) {
+      if (e?.name === "CanceledError" || e?.code === "ERR_CANCELED") {
+        return null;
+      }
       toast.error(errorMessage(e));
       return null;
     } finally {
-      set({ isLoading: false, activeAction: null });
+      set({ isLoading: false, activeAction: null, imageJobStatus: null });
+    }
+  },
+
+  cancelImageGeneration: async () => {
+    const jobId = get().imageJobStatus?.jobId;
+    if (!jobId) return;
+    try {
+      await axiosInstance.post(`/ai/image/cancel/${jobId}`);
+    } catch {}
+  },
+
+  fetchRecentImages: async (limit = 12) => {
+    set({ recentImagesLoading: true });
+    try {
+      const res = await axiosInstance.get("/ai/image/recent", {
+        params: { limit },
+        timeout: 15000,
+      });
+      const list = Array.isArray(unwrap(res)) ? unwrap(res) : [];
+      set({
+        generatedImages: list.map(normalizeImageDto).filter(Boolean),
+      });
+    } catch (_e) {
+      // Keep existing list if transient network error
+    } finally {
+      set({ recentImagesLoading: false });
+    }
+  },
+
+  deleteRecentImage: async (id) => {
+    if (!id) return false;
+    try {
+      await axiosInstance.delete(`/ai/image/${id}`);
+      set((s) => ({
+        generatedImages: s.generatedImages.filter(
+          (item) => (item.id || item._id) !== id,
+        ),
+      }));
+      toast.success("Creation removed.");
+      return true;
+    } catch (e) {
+      toast.error(errorMessage(e));
+      return false;
+    }
+  },
+
+  downloadRecentImage: async (item) => {
+    const id = item?.id || item?._id;
+    try {
+      if (id) {
+        const res = await axiosInstance.get(`/ai/image/${id}/download`, {
+          responseType: "blob",
+          timeout: 30000,
+        });
+        const blobUrl = URL.createObjectURL(res.data);
+        const a = document.createElement("a");
+        a.href = blobUrl;
+        a.download = `chatty-ai-${id}.png`;
+        document.body.appendChild(a);
+        a.click();
+        a.remove();
+        URL.revokeObjectURL(blobUrl);
+        return true;
+      }
+      const fallbackUrl = item?.imageUrl || item?.url;
+      if (fallbackUrl) {
+        window.open(fallbackUrl, "_blank", "noopener,noreferrer");
+      }
+      return false;
+    } catch (e) {
+      toast.error(errorMessage(e));
+      return false;
     }
   },
 

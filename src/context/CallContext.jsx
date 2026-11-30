@@ -35,14 +35,6 @@ const DEFAULT_ICE_SERVERS = [
   { urls: ["stun:stun.cloudflare.com:3478"] },
 ];
 
-if (import.meta?.env?.VITE_TURN_URL) {
-  DEFAULT_ICE_SERVERS.push({
-    urls: import.meta.env.VITE_TURN_URL.split(",").map((u) => u.trim()),
-    username: import.meta.env.VITE_TURN_USER || undefined,
-    credential: import.meta.env.VITE_TURN_PASS || undefined,
-  });
-}
-
 const normalizeSdp = (desc) => {
   if (!desc || typeof desc.sdp !== "string") return desc;
 
@@ -181,6 +173,9 @@ export function CallProvider({ socket, children }) {
   const holdNoticeTimeoutRef = useRef(null);
   const remoteTrackListenersRef = useRef([]);
   const isAcquiringVideoRef = useRef(false);
+  const iceServersRef = useRef(DEFAULT_ICE_SERVERS);
+  const iceRestartTimerRef = useRef(null);
+  const telemetryTickRef = useRef(0);
   const [remoteTracksVersion, setRemoteTracksVersion] = useState(0);
 
   // Picture-in-Picture refs & state
@@ -190,26 +185,29 @@ export function CallProvider({ socket, children }) {
     typeof window !== "undefined" &&
     Boolean(window.documentPictureInPicture?.requestWindow);
 
-  // Fetch dynamic ICE servers from backend on mount
-  useEffect(() => {
-    let isMounted = true;
-    axiosInstance
-      .get("/calls/ice-servers")
-      .then((res) => {
-        const iceList = Array.isArray(res.data?.data?.iceServers)
-          ? res.data.data.iceServers
-          : Array.isArray(res.data?.data)
+  const refreshIceServers = useCallback(async () => {
+    try {
+      const res = await axiosInstance.get("/calls/ice-servers");
+      const iceList = Array.isArray(res.data?.data?.iceServers)
+        ? res.data.data.iceServers
+        : Array.isArray(res.data?.data)
           ? res.data.data
           : null;
-        if (isMounted && iceList && iceList.length > 0) {
-          setDynamicIceServers(iceList);
-        }
-      })
-      .catch(() => {});
-    return () => {
-      isMounted = false;
-    };
+      if (iceList && iceList.length > 0) {
+        iceServersRef.current = iceList;
+        setDynamicIceServers(iceList);
+        return iceList;
+      }
+    } catch {
+      // Keep STUN defaults if TURN fetch temporarily fails
+    }
+    return iceServersRef.current;
   }, []);
+
+  // Fetch short-lived ICE/TURN credentials on mount
+  useEffect(() => {
+    refreshIceServers();
+  }, [refreshIceServers]);
 
   // Check browser capability for setSinkId
   useEffect(() => {
@@ -347,6 +345,11 @@ export function CallProvider({ socket, children }) {
     localRef.current = null;
 
     // 4. Other services
+    if (iceRestartTimerRef.current) {
+      clearTimeout(iceRestartTimerRef.current);
+      iceRestartTimerRef.current = null;
+    }
+    telemetryTickRef.current = 0;
     liveCaptionServiceRef.current?.stop();
     networkMonitorRef.current?.stop();
 
@@ -503,7 +506,9 @@ export function CallProvider({ socket, children }) {
       pcRef.current = null;
     }
 
-    const pc = new RTCPeerConnection({ iceServers: dynamicIceServers });
+    const pc = new RTCPeerConnection({
+      iceServers: iceServersRef.current || dynamicIceServers,
+    });
     pcRef.current = pc;
 
     localRef.current
@@ -568,15 +573,20 @@ export function CallProvider({ socket, children }) {
       setRemoteTracksVersion((v) => v + 1);
     };
 
+    const connectStartTs = Date.now();
+
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === "connected") {
         setCall({ status: "connected" });
         setNetworkQuality("good");
 
-        // Start Network Quality Monitor with Hysteresis
+        // Start single Network Quality Monitor (5s interval) for UI & backend telemetry
         networkMonitorRef.current?.stop();
         networkMonitorRef.current = new NetworkQualityMonitor({
           pc,
+          isVideoCall: stateRef.current.type === "video",
+          connectStartTs,
+          intervalMs: 5000,
           onQualityChange: (quality) => {
             setNetworkQuality(quality);
             if (stateRef.current.type === "video") {
@@ -595,22 +605,66 @@ export function CallProvider({ socket, children }) {
           onStatsUpdate: (newStats) => {
             setStats(newStats);
           },
+          onTelemetrySample: (sample) => {
+            const activeCallId = stateRef.current.callId;
+            if (activeCallId && socket?.connected) {
+              socket.emit("call:quality-stats", {
+                callId: activeCallId,
+                sessionId: activeCallId,
+                ...sample,
+              });
+            }
+          },
         });
         networkMonitorRef.current.start();
       }
       if (pc.connectionState === "failed") {
+        networkMonitorRef.current?.stop();
         const { callId } = stateRef.current;
         if (callId) socket?.emit("call:end", { callId });
-        cleanup("Connection failed");
+        cleanup("ICE connection failed");
+      }
+      if (pc.connectionState === "closed") {
+        networkMonitorRef.current?.stop();
       }
     };
 
     pc.oniceconnectionstatechange = () => {
       const iceState = pc.iceConnectionState;
-      if (iceState === "disconnected" || iceState === "failed") {
+      if (iceState === "disconnected") {
         setCall({ status: "reconnecting" });
         setNetworkQuality("reconnecting");
-        // Trigger ICE restart from caller side
+        if (iceRestartTimerRef.current) clearTimeout(iceRestartTimerRef.current);
+        iceRestartTimerRef.current = setTimeout(() => {
+          iceRestartTimerRef.current = null;
+          if (
+            pcRef.current === pc &&
+            pc.iceConnectionState === "disconnected" &&
+            stateRef.current.direction === "outgoing"
+          ) {
+            remoteSet.current = false;
+            socket?.emit("call:reconnect", { callId: stateRef.current.callId });
+            pc.createOffer({ iceRestart: true })
+              .then((offer) => pc.setLocalDescription(offer))
+              .then(() => {
+                socket?.emit("call:offer", {
+                  callId: stateRef.current.callId,
+                  offer: plainDesc(pc.localDescription),
+                });
+              })
+              .catch((e) => {
+                remoteSet.current = true;
+                console.warn("[call] iceRestart failed:", e);
+              });
+          }
+        }, 2000);
+      } else if (iceState === "failed") {
+        if (iceRestartTimerRef.current) {
+          clearTimeout(iceRestartTimerRef.current);
+          iceRestartTimerRef.current = null;
+        }
+        setCall({ status: "reconnecting" });
+        setNetworkQuality("reconnecting");
         if (stateRef.current.direction === "outgoing") {
           remoteSet.current = false;
           pc.createOffer({ iceRestart: true })
@@ -627,6 +681,11 @@ export function CallProvider({ socket, children }) {
             });
         }
       } else if (iceState === "connected" || iceState === "completed") {
+        if (iceRestartTimerRef.current) {
+          clearTimeout(iceRestartTimerRef.current);
+          iceRestartTimerRef.current = null;
+        }
+        networkMonitorRef.current?.markConnected();
         setCall({ status: "connected" });
       }
     };
@@ -708,9 +767,10 @@ export function CallProvider({ socket, children }) {
       return;
     }
     setCall({ status: "connecting" });
+    await refreshIceServers();
     createPeer();
     socket?.emit("call:accept", { callId });
-  }, [socket, getMedia, selectedAudioInput, createPeer, setCall, cleanup]);
+  }, [socket, getMedia, selectedAudioInput, refreshIceServers, createPeer, setCall, cleanup]);
 
   const rejectCall = useCallback(
     async (reason = "rejected", declineMessage = "") => {
@@ -1593,9 +1653,10 @@ export function CallProvider({ socket, children }) {
       return;
     }
 
+    await refreshIceServers();
     createPeer();
     socket?.emit("call:accept", { callId: newCall.callId });
-  }, [waitingCall, cleanup, setCall, getMedia, selectedAudioInput, createPeer, socket]);
+  }, [waitingCall, cleanup, setCall, getMedia, selectedAudioInput, refreshIceServers, createPeer, socket]);
 
   const rejectWaitingCall = useCallback(
     (reason = "busy") => {
@@ -1672,6 +1733,7 @@ export function CallProvider({ socket, children }) {
       if (callId !== stateRef.current.callId) return;
       try {
         setCall({ status: "connecting" });
+        await refreshIceServers();
         const pc = createPeer();
         const offer = await pc.createOffer();
         await pc.setLocalDescription(offer);
@@ -1869,7 +1931,7 @@ export function CallProvider({ socket, children }) {
       setNetworkQuality("reconnecting");
     };
 
-    const onEnded = ({ callId, status, reason }) => {
+    const onEnded = ({ callId, status, reason, endedByType }) => {
       if (callId === waitingCall?.callId) {
         setWaitingCall(null);
         return;
@@ -1878,17 +1940,21 @@ export function CallProvider({ socket, children }) {
       const msg =
         reason === "calls-disabled-by-admin" || reason === "calls-disabled"
           ? CALLING_DISABLED_MESSAGE
-          : status === "rejected"
-            ? reason === "busy"
-              ? "User is busy"
-              : reason === "declined-with-message"
-                ? "Call declined with message"
-                : "Call declined"
-            : status === "missed"
-              ? "No answer"
-              : reason === "disconnected"
-                ? "Call disconnected"
-                : "";
+          : endedByType === "admin" || reason === "terminated-by-admin"
+            ? "Call ended by administrator"
+            : status === "rejected"
+              ? reason === "busy"
+                ? "User is busy"
+                : reason === "declined-with-message"
+                  ? "Call declined with message"
+                  : "Call declined"
+              : status === "missed"
+                ? "No answer"
+                : status === "failed" || reason === "network-timeout"
+                  ? "Network disconnected"
+                  : reason === "disconnected"
+                    ? "Call disconnected"
+                    : "";
       cleanup(msg);
     };
 
@@ -2015,65 +2081,19 @@ export function CallProvider({ socket, children }) {
     return () => clearInterval(t);
   }, [state.status, isHeld]);
 
-  // WebRTC Stats Monitoring (RTT, Jitter, Packet Loss, Bitrate)
+  // Signaling Heartbeat while connected/connecting (clears cleanly on end/unmount)
   useEffect(() => {
-    if (state.status !== "connected" || !pcRef.current) return;
-    const pc = pcRef.current;
+    if (!socket || !state.callId || !["connected", "connecting", "reconnecting"].includes(state.status)) {
+      return;
+    }
+    const heartbeatInterval = setInterval(() => {
+      if (socket.connected && stateRef.current.callId) {
+        socket.emit("call:heartbeat", { callId: stateRef.current.callId });
+      }
+    }, 15_000);
 
-    let prevPacketsLost = 0;
-    let prevPacketsReceived = 0;
-
-    const interval = setInterval(async () => {
-      if (!pc || pc.signalingState === "closed") return;
-      try {
-        const reportMap = await pc.getStats();
-        let rtt = 0;
-        let jitter = 0;
-        let currentPacketsLost = 0;
-        let currentPacketsReceived = 0;
-        let bitrate = 0;
-
-        reportMap.forEach((report) => {
-          if (report.type === "candidate-pair" && report.state === "succeeded") {
-            rtt = (report.currentRoundTripTime || 0) * 1000;
-            if (report.availableOutgoingBitrate) {
-              bitrate = Math.round(report.availableOutgoingBitrate / 1000);
-            }
-          }
-          if (report.type === "inbound-rtp" && report.kind === "audio") {
-            currentPacketsLost = report.packetsLost || 0;
-            currentPacketsReceived = report.packetsReceived || 0;
-            jitter = (report.jitter || 0) * 1000;
-          }
-        });
-
-        const deltaLost = Math.max(0, currentPacketsLost - prevPacketsLost);
-        const deltaReceived = Math.max(0, currentPacketsReceived - prevPacketsReceived);
-        const totalDelta = deltaLost + deltaReceived;
-        const lossPercent = totalDelta > 0 ? (deltaLost / totalDelta) * 100 : 0;
-
-        prevPacketsLost = currentPacketsLost;
-        prevPacketsReceived = currentPacketsReceived;
-
-        setStats({
-          rtt: Math.round(rtt),
-          packetLoss: Math.round(lossPercent),
-          jitter: Math.round(jitter),
-          bitrate,
-        });
-
-        let quality = "good";
-        if (rtt < 100 && lossPercent < 1.5) quality = "excellent";
-        else if (rtt < 250 && lossPercent < 4) quality = "good";
-        else if (rtt < 450 && lossPercent < 9) quality = "weak";
-        else quality = "poor";
-
-        setNetworkQuality(quality);
-      } catch { /* ignore */ }
-    }, 2000);
-
-    return () => clearInterval(interval);
-  }, [state.status]);
+    return () => clearInterval(heartbeatInterval);
+  }, [socket, state.callId, state.status]);
 
   // Synchronize ringtone audio lifecycle
   useEffect(() => {

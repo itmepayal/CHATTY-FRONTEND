@@ -142,7 +142,7 @@ export const AdminSessionsPage: React.FC = () => {
   ];
 
   return (
-    <div className="space-y-5">
+    <div className="admin-page-stack">
       <AdminPageHeader
         title="Session Governance"
         description={`${summary.activeCount ?? 0} active sessions • ${summary.revokedCount ?? 0} revoked sessions across web & mobile clients.`}

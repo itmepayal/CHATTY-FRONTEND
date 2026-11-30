@@ -264,7 +264,7 @@ export const AdminUsersPage: React.FC = () => {
   ];
 
   return (
-    <div className="space-y-5">
+    <div className="admin-page-stack">
       <AdminPageHeader
         title="User Directory"
         description="Search, filter, inspect, suspend, deactivate, or reactivate user accounts under strict E2EE zero-knowledge rules."

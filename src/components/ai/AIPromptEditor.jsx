@@ -16,7 +16,7 @@ export const AIPromptEditor = ({
   disabled = false,
   className = "",
 }) => {
-  const currentLength = (value || "").length;
+  const currentLength = (value || "").trim().length;
 
   return (
     <div

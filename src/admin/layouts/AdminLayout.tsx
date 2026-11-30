@@ -69,13 +69,13 @@ export const AdminLayout: React.FC<AdminLayoutProps> = ({ children }) => {
             ref={mainRef}
             className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain"
           >
-            <div className="px-4 py-5 sm:px-6 lg:px-8 max-w-[1440px] w-full mx-auto">
+            <div className="admin-page-container">
               <motion.div
                 key={location.pathname}
                 initial={{ opacity: 0, y: 6 }}
                 animate={{ opacity: 1, y: 0 }}
                 transition={{ duration: 0.16, ease: "easeOut" }}
-                className="space-y-6"
+                className="admin-page-stack"
               >
                 {children}
               </motion.div>

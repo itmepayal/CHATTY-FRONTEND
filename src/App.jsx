@@ -122,6 +122,10 @@ const App = () => {
       useBadgeStore.getState().handleRealtimeUnlock(data);
     const onBadgeProgress = (data) =>
       useBadgeStore.getState().handleRealtimeProgress(data);
+    const onBadgeRevoked = (data) =>
+      useBadgeStore.getState().handleRealtimeRevoke(data);
+    const onBadgeCatalogUpdated = () =>
+      useBadgeStore.getState().handleRealtimeCatalogUpdate();
     const onGiftReceived = (data) => {
       if (data?.gift) {
         useGiftStore.getState().setCelebrationGift(data.gift);
@@ -139,6 +143,8 @@ const App = () => {
     socket.on("achievement:completed", onBadgeUnlocked);
     socket.on("badge:progress", onBadgeProgress);
     socket.on("achievement:progress", onBadgeProgress);
+    socket.on("badge:revoked", onBadgeRevoked);
+    socket.on("badge:catalog:updated", onBadgeCatalogUpdated);
     socket.on("message:gift:received", onGiftReceived);
     socket.on("gift:wallet:updated", onGiftWalletUpdated);
 
@@ -149,6 +155,8 @@ const App = () => {
       socket.off("achievement:completed", onBadgeUnlocked);
       socket.off("badge:progress", onBadgeProgress);
       socket.off("achievement:progress", onBadgeProgress);
+      socket.off("badge:revoked", onBadgeRevoked);
+      socket.off("badge:catalog:updated", onBadgeCatalogUpdated);
       socket.off("message:gift:received", onGiftReceived);
       socket.off("gift:wallet:updated", onGiftWalletUpdated);
     };

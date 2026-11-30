@@ -22,6 +22,7 @@ import type {
   SecurityEventItem,
   SecuritySummaryResponse,
 } from "../types/admin.types";
+import { AdminPageHeader } from "../components/AdminPageHeader";
 import { AdminStatCard } from "../components/AdminStatCard";
 import { AdminDataTable, type TableColumn } from "../components/AdminDataTable";
 import { AdminStatusBadge } from "../components/AdminStatusBadge";
@@ -407,101 +408,95 @@ export const AdminSecurityPage: React.FC = () => {
   return (
     <div className="space-y-6">
       {/* Header */}
-      <header className="flex flex-col gap-4 pb-5 border-b border-base-300/70 lg:flex-row lg:items-end lg:justify-between">
-        <div className="space-y-1.5 min-w-0">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-base-content">
-              Security Operations
-            </h1>
-            <span
-              className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
-                socketConnected
-                  ? "bg-success/12 text-success border-success/25"
-                  : "bg-base-200 text-base-content/65 border-base-300"
-              }`}
-            >
-              <span
-                className={`size-1.5 rounded-full ${
-                  socketConnected ? "bg-success animate-pulse" : "bg-base-content/40"
-                }`}
-              />
-              {socketConnected ? "Live Stream" : "Polling"}
-            </span>
-          </div>
-          <p className="text-xs sm:text-sm text-base-content/65 max-w-2xl">
-            Monitor authentication activity, administrative access, policy violations and security incidents.
-          </p>
-          <div className="flex items-center gap-2 text-[11px] text-base-content/55">
-            <Clock className="size-3" />
-            <span>
-              Last updated:{" "}
-              {summary?.generatedAt ? formatDateTime(summary.generatedAt) : "—"}
-            </span>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <div className="join border border-base-300 rounded-xl overflow-hidden">
-            {(["24h", "7d"] as const).map((p) => (
-              <button
-                key={p}
-                type="button"
-                onClick={() => setPeriod(p)}
-                className={`btn btn-xs join-item ${
-                  period === p ? "btn-primary" : "btn-ghost"
-                }`}
-              >
-                {p}
-              </button>
-            ))}
-          </div>
-
-          <button
-            type="button"
-            onClick={() => loadSecurity()}
-            disabled={loading}
-            className="btn btn-sm btn-outline border-base-300 rounded-xl"
+      <AdminPageHeader
+        title="Security Operations"
+        description="Monitor authentication activity, administrative access, policy violations and security incidents."
+        badge={
+          <span
+            className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-full text-[11px] font-semibold border ${
+              socketConnected
+                ? "bg-success/12 text-success border-success/25"
+                : "bg-base-200 text-base-content/65 border-base-300"
+            }`}
           >
-            <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
-            Refresh
-          </button>
-
-          {canExport && (
-            <div className="flex items-center gap-1.5">
-              <label
-                className="inline-flex items-center gap-1.5 text-xs text-base-content/70 px-2 cursor-pointer"
-                title="Mask email addresses and IP octets in exported files"
-              >
-                <input
-                  type="checkbox"
-                  className="checkbox checkbox-xs checkbox-primary"
-                  checked={redactPiiOnExport}
-                  onChange={(e) => setRedactPiiOnExport(e.target.checked)}
-                />
-                Redact PII
-              </label>
-              <button
-                type="button"
-                disabled={exporting}
-                onClick={() => handleExport("csv")}
-                className="btn btn-sm btn-outline border-base-300 rounded-xl"
-              >
-                <Download className="size-3.5" />
-                CSV
-              </button>
-              <button
-                type="button"
-                disabled={exporting}
-                onClick={() => handleExport("json")}
-                className="btn btn-sm btn-outline border-base-300 rounded-xl"
-              >
-                <Download className="size-3.5" />
-                JSON
-              </button>
+            <span
+              className={`size-1.5 rounded-full ${
+                socketConnected ? "bg-success animate-pulse" : "bg-base-content/40"
+              }`}
+            />
+            {socketConnected ? "Live Stream" : "Polling"}
+          </span>
+        }
+        meta={
+          <span className="inline-flex items-center gap-1.5">
+            <Clock className="size-3" />
+            Last updated: {summary?.generatedAt ? formatDateTime(summary.generatedAt) : "—"}
+          </span>
+        }
+        actions={
+          <>
+            <div className="join border border-base-300 rounded-xl overflow-hidden">
+              {(["24h", "7d"] as const).map((p) => (
+                <button
+                  key={p}
+                  type="button"
+                  onClick={() => setPeriod(p)}
+                  className={`btn btn-xs join-item ${
+                    period === p ? "btn-primary" : "btn-ghost"
+                  }`}
+                >
+                  {p}
+                </button>
+              ))}
             </div>
-          )}
-        </div>
-      </header>
+
+            <button
+              type="button"
+              onClick={() => loadSecurity()}
+              disabled={loading}
+              className="btn btn-sm btn-outline border-base-300 rounded-xl"
+            >
+              <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
+              Refresh
+            </button>
+
+            {canExport && (
+              <div className="flex items-center gap-1.5">
+                <label
+                  className="inline-flex items-center gap-1.5 text-xs text-base-content/70 px-2 cursor-pointer"
+                  title="Mask email addresses and IP octets in exported files"
+                >
+                  <input
+                    type="checkbox"
+                    className="checkbox checkbox-xs checkbox-primary"
+                    checked={redactPiiOnExport}
+                    onChange={(e) => setRedactPiiOnExport(e.target.checked)}
+                  />
+                  Redact PII
+                </label>
+                <button
+                  type="button"
+                  disabled={exporting}
+                  onClick={() => handleExport("csv")}
+                  className="btn btn-sm btn-outline border-base-300 rounded-xl"
+                >
+                  <Download className="size-3.5" />
+                  CSV
+                </button>
+                <button
+                  type="button"
+                  disabled={exporting}
+                  onClick={() => handleExport("json")}
+                  className="btn btn-sm btn-outline border-base-300 rounded-xl"
+                >
+                  <Download className="size-3.5" />
+                  JSON
+                </button>
+              </div>
+            )}
+          </>
+        }
+      />
 
       {/* 4 Summary Cards */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">

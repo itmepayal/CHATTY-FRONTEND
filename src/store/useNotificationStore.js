@@ -311,17 +311,26 @@ export const useNotificationStore = create((set, get) => ({
       const isMasterDisabled =
         settings.masterEnabled === false || preferences.masterEnabled === false;
 
-      // In-app notifications list update
+      // In-app notifications list update (deduplicate by id/_id)
       if (settings.inAppNotifications !== false || isSecurity) {
-        set((state) => ({
-          notifications: [notification, ...state.notifications],
-          unreadCount: state.unreadCount + 1,
-          categoryCounts: {
-            ...state.categoryCounts,
-            [notification.category]:
-              (state.categoryCounts[notification.category] || 0) + 1,
-          },
-        }));
+        const incomingId = String(notification?.id || notification?._id || "");
+        set((state) => {
+          const exists =
+            incomingId &&
+            state.notifications.some(
+              (n) => String(n?.id || n?._id || "") === incomingId,
+            );
+          if (exists) return state;
+          return {
+            notifications: [notification, ...state.notifications],
+            unreadCount: state.unreadCount + 1,
+            categoryCounts: {
+              ...state.categoryCounts,
+              [notification.category]:
+                (state.categoryCounts[notification.category] || 0) + 1,
+            },
+          };
+        });
       }
 
       // Check sound and vibration if not silent

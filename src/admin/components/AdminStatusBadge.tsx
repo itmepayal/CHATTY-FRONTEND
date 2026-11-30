@@ -36,6 +36,12 @@ const BADGE_VARIANTS: Record<string, { badge: string; dot: string }> = {
   critical: { badge: "bg-error/12 text-error border-error/25", dot: "bg-error" },
   pending_delivery: { badge: "bg-warning/12 text-warning border-warning/30", dot: "bg-warning" },
   not_configured: { badge: "bg-base-200 text-base-content/65 border-base-300", dot: "bg-base-content/40" },
+  draft: { badge: "bg-info/12 text-info border-info/25", dot: "bg-info" },
+  disabled: { badge: "bg-warning/12 text-warning border-warning/30", dot: "bg-warning" },
+  archived: { badge: "bg-base-200 text-base-content/65 border-base-300", dot: "bg-base-content/40" },
+  restored: { badge: "bg-success/12 text-success border-success/25", dot: "bg-success" },
+  manual: { badge: "bg-primary/12 text-primary border-primary/25", dot: "bg-primary" },
+  automatic: { badge: "bg-info/12 text-info border-info/25", dot: "bg-info" },
 };
 
 export const AdminStatusBadge: React.FC<AdminStatusBadgeProps> = ({

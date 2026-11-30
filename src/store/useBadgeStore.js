@@ -185,6 +185,32 @@ export const useBadgeStore = create((set, get) => ({
     });
   },
 
+  handleRealtimeRevoke: (payload) => {
+    if (!payload?.badgeSlug && !payload?.badgeId) return;
+    set((state) => {
+      const nextMyBadges = state.myBadges.filter((item) => {
+        const slug = item.badge?.slug || item.badgeSlug || item.slug;
+        const id = item.badge?._id || item.badgeId;
+        return slug !== payload.badgeSlug && String(id) !== String(payload.badgeId);
+      });
+      const currentFeatured = state.featuredBadge;
+      const featuredCleared =
+        currentFeatured &&
+        (currentFeatured.slug === payload.badgeSlug ||
+          String(currentFeatured._id) === String(payload.badgeId));
+
+      return {
+        myBadges: nextMyBadges,
+        featuredBadge: featuredCleared ? null : currentFeatured,
+      };
+    });
+  },
+
+  handleRealtimeCatalogUpdate: () => {
+    get().fetchCatalog();
+    get().fetchMyAchievements();
+  },
+
   handleRealtimeProgress: (progressData) => {
     if (!progressData?.badgeSlug) return;
     const current = progressData.current ?? progressData.currentProgress ?? 0;

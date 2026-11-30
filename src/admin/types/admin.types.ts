@@ -69,10 +69,26 @@ export interface DashboardDailyActivityPoint {
   directMessages: number;
   groupMessages: number;
   totalMessages: number;
+  audioCalls?: number;
+  videoCalls?: number;
+  groupCalls?: number;
+  aiSuccessful?: number;
+  aiFailed?: number;
 }
 
 export interface DashboardOverview {
   visibleSections?: Record<string, boolean>;
+  platformHealth?: {
+    api: string;
+    mongodb: string;
+    redis: string;
+    socketIo: string;
+    activeSocketConnections: number;
+    onlineUsersCount: number;
+    uptimeSec: number;
+    heapUsagePct: number;
+    cpuUtilizationPct: number;
+  };
   kpis: {
     totalUsers: number | null;
     activeUsers: number | null;
@@ -95,6 +111,8 @@ export interface DashboardOverview {
     totalGroups: number | null;
     activeGroups: number | null;
     suspendedGroups: number | null;
+    restrictedGroups?: number | null;
+    archivedGroups?: number | null;
     activeCalls: number | null;
     activeDirectCalls: number | null;
     activeGroupCalls: number | null;
@@ -102,23 +120,36 @@ export interface DashboardOverview {
     pendingReports: number | null;
     pendingAiReports: number | null;
     activeSessions: number | null;
+    revokedSessions?: number | null;
+    expiredSessions?: number | null;
     activeStories: number | null;
     aiRequestsMonth: number | null;
+    aiSuccessfulRequestsMonth?: number | null;
+    aiFailedRequestsMonth?: number | null;
+    aiTotalTokensMonth?: number | null;
     aiActiveUsersMonth: number | null;
     aiGeminiConfigured: boolean | null;
     communitiesCount: number | null;
     aiEstimatedCostUsd: number | null;
     webRtcPacketLossPercent: number | null;
+    webRtcAvgRttMs?: number | null;
+    webRtcAvgJitterMs?: number | null;
+    webRtcLastTelemetryAt?: string | null;
+    webRtcTelemetryStale?: boolean;
     webPushDeliveryRatePercent: number | null;
   };
   charts: {
     dailyActivity7d: DashboardDailyActivityPoint[];
+    userStatusDistribution?: Array<{ key: string; label: string; count: number }>;
+    sessionDistribution?: Array<{ key: string; label: string; count: number }>;
+    moderationStatusBreakdown?: Array<{ status: string; count: number }>;
   };
   recentAuditLogs: AdminAuditLogEntry[];
   recentReports: ModerationReportItem[];
   recentSecurityEvents: SecurityEventItem[];
   dataAvailability: {
     communitiesSupported: boolean;
+    aiTokensTracked?: boolean;
     aiTokenCostsTracked: boolean;
     webRtcMediaQualityTracked: boolean;
     webPushDeliveryTracked: boolean;
@@ -204,6 +235,10 @@ export interface ModerationReportItem {
   resolvedAt?: string | null;
   resolutionNote?: string | null;
   actionTaken?: string | null;
+  escalated?: boolean;
+  escalatedAt?: string | null;
+  escalationReason?: string | null;
+  reopenedCount?: number;
   createdAt: string;
 }
 

@@ -18,6 +18,7 @@ import {
 } from "lucide-react";
 import { adminApi } from "../services/adminApi";
 import { useAdminStore } from "../stores/useAdminStore";
+import { AdminPageHeader } from "../components/AdminPageHeader";
 import { AdminStatCard } from "../components/AdminStatCard";
 import { AdminStatusBadge } from "../components/AdminStatusBadge";
 import { AdminLoadingSkeleton } from "../components/AdminLoadingSkeleton";
@@ -260,19 +261,13 @@ export const AdminSystemHealthPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* 8.1 Page Header */}
-      <header className="flex flex-col gap-4 pb-5 border-b border-base-300/70 lg:flex-row lg:items-end lg:justify-between">
-        <div className="space-y-1.5 min-w-0">
-          <div className="flex flex-wrap items-center gap-2.5">
-            <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-base-content">
-              System Health &amp; Observability
-            </h1>
-            <AdminStatusBadge status={overallStatus} />
-          </div>
-          <p className="text-xs sm:text-sm text-base-content/65 max-w-2xl">
-            Real-time infrastructure monitoring, service availability and application performance.
-          </p>
-          <div className="flex flex-wrap items-center gap-3 pt-1 text-[11px] text-base-content/55">
+      {/* 8.1 Standardized Page Header */}
+      <AdminPageHeader
+        title="System Health & Observability"
+        badge={<AdminStatusBadge status={overallStatus} />}
+        description="Real-time infrastructure monitoring, service availability and application performance."
+        meta={
+          <>
             <span className="inline-flex items-center gap-1">
               <Clock className="size-3" />
               Last updated: {data.timestamp ? formatDateTime(data.timestamp) : "—"}
@@ -282,43 +277,44 @@ export const AdminSystemHealthPage: React.FC = () => {
             )}
             <span>Node {proc.nodeVersion || "—"}</span>
             <span>Uptime {formatDurationSec(proc.uptimeSec || 0)}</span>
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <label className="inline-flex items-center gap-2 rounded-xl border border-base-300 bg-base-100 px-3 py-1.5 text-xs cursor-pointer">
-            <input
-              type="checkbox"
-              className="toggle toggle-xs toggle-primary"
-              checked={autoRefresh}
-              onChange={(e) => setAutoRefresh(e.target.checked)}
-            />
-            <span>Auto-refresh (15s)</span>
-          </label>
-          <button
-            type="button"
-            onClick={() => fetchHealth()}
-            disabled={loading}
-            className="btn btn-sm btn-outline border-base-300 rounded-xl gap-1.5"
-          >
-            <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
-            Refresh
-          </button>
-          <button
-            type="button"
-            onClick={handleProbeNow}
-            disabled={probing}
-            className="btn btn-sm btn-primary rounded-xl gap-1.5"
-          >
-            {probing ? (
-              <Loader2 className="size-3.5 animate-spin" />
-            ) : (
-              <Play className="size-3.5" />
-            )}
-            {probing ? "Probing..." : "Probe Now"}
-          </button>
-        </div>
-      </header>
+          </>
+        }
+        actions={
+          <>
+            <label className="inline-flex items-center gap-2 rounded-xl border border-base-300 bg-base-100 px-3 py-1.5 text-xs cursor-pointer">
+              <input
+                type="checkbox"
+                className="toggle toggle-xs toggle-primary"
+                checked={autoRefresh}
+                onChange={(e) => setAutoRefresh(e.target.checked)}
+              />
+              <span>Auto-refresh (15s)</span>
+            </label>
+            <button
+              type="button"
+              onClick={() => fetchHealth()}
+              disabled={loading}
+              className="btn btn-sm btn-outline border-base-300 rounded-xl gap-1.5"
+            >
+              <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
+              Refresh
+            </button>
+            <button
+              type="button"
+              onClick={handleProbeNow}
+              disabled={probing}
+              className="btn btn-sm btn-primary rounded-xl gap-1.5"
+            >
+              {probing ? (
+                <Loader2 className="size-3.5 animate-spin" />
+              ) : (
+                <Play className="size-3.5" />
+              )}
+              {probing ? "Probing..." : "Probe Now"}
+            </button>
+          </>
+        }
+      />
 
       {/* 8.2 Overall Health Banner */}
       <section
@@ -598,7 +594,7 @@ export const AdminSystemHealthPage: React.FC = () => {
           </span>
         </div>
         <div className="overflow-x-auto">
-          <table className="table table-sm w-full">
+          <table className="table table-sm admin-table w-full">
             <thead className="bg-base-200/55 text-[11px] uppercase tracking-wider text-base-content/65">
               <tr>
                 <th className="py-2.5">Component</th>

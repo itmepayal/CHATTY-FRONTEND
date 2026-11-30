@@ -1501,8 +1501,8 @@ export const AdminStickersPage: React.FC = () => {
                 />
               </div>
 
-              <div className="admin-surface overflow-x-auto">
-                <table className="table table-sm w-full">
+              <div className="admin-table-shell overflow-x-auto">
+                <table className="table table-sm admin-table w-full">
                   <thead>
                     <tr className="text-xs text-base-content/60 border-b border-base-300/70">
                       <th>Pack Name</th>

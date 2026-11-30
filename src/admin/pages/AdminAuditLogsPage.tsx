@@ -338,7 +338,7 @@ export const AdminAuditLogsPage: React.FC = () => {
   ];
 
   return (
-    <div className="space-y-5">
+    <div className="admin-page-stack">
       <AdminPageHeader
         title="Immutable Audit Logs"
         description="Append-only administrative accountability trail (passwords, tokens, and E2EE keys are never recorded)."

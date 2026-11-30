@@ -26,6 +26,7 @@ import {
 import { adminApi } from "../services/adminApi";
 import { useAdminStore } from "../stores/useAdminStore";
 import { useAdminPermission } from "../hooks/useAdminPermission";
+import { AdminPageHeader } from "../components/AdminPageHeader";
 import { AdminStatCard } from "../components/AdminStatCard";
 import { AdminLoadingSkeleton } from "../components/AdminLoadingSkeleton";
 import { AdminErrorState } from "../components/AdminErrorState";
@@ -212,20 +213,13 @@ export const AdminRolesPage: React.FC = () => {
 
   return (
     <div className="space-y-6">
-      {/* 1. Professional Page Header */}
-      <header className="flex flex-col gap-4 pb-5 border-b border-base-300/70 lg:flex-row lg:items-end lg:justify-between">
-        <div className="space-y-1.5 min-w-0">
-          <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-primary">
-            SECURITY &amp; ACCESS GOVERNANCE
-          </p>
-          <h1 className="text-2xl sm:text-3xl font-bold tracking-tight text-base-content">
-            Roles &amp; Permissions
-          </h1>
-          <p className="text-xs sm:text-sm text-base-content/65 max-w-2xl leading-relaxed">
-            Manage administrative roles, effective permissions, access policies, and authorization
-            governance from one centralized control panel.
-          </p>
-          <div className="flex flex-wrap items-center gap-2 pt-1 text-xs text-base-content/55">
+      {/* 1. Standardized Page Header */}
+      <AdminPageHeader
+        eyebrow="Security & Access Governance"
+        title="Roles & Permissions"
+        description="Manage administrative roles, effective permissions, access policies, and authorization governance from one centralized control panel."
+        meta={
+          <>
             <span className="badge badge-sm badge-ghost tabular-nums">
               {registeredRolesCount} Roles
             </span>
@@ -233,29 +227,28 @@ export const AdminRolesPage: React.FC = () => {
               {registeredPermsCount} Registered Permissions
             </span>
             {lastSyncedAt && (
-              <span className="text-[11px] text-base-content/50">
-                Last synced: {formatDateTime(lastSyncedAt)}
-              </span>
+              <span>Last synced: {formatDateTime(lastSyncedAt)}</span>
             )}
-          </div>
-        </div>
-
-        <div className="flex flex-wrap items-center gap-2 shrink-0">
-          <button
-            type="button"
-            onClick={loadRoles}
-            disabled={loading}
-            className="btn btn-sm btn-outline border-base-300 rounded-xl gap-1.5"
-          >
-            <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
-            {loading ? "Refreshing..." : "Refresh Matrix"}
-          </button>
-          <Link to="/admin/admins" className="btn btn-primary btn-sm rounded-xl gap-1.5">
-            <UserCog className="size-4" />
-            Admin Governance
-          </Link>
-        </div>
-      </header>
+          </>
+        }
+        actions={
+          <>
+            <button
+              type="button"
+              onClick={loadRoles}
+              disabled={loading}
+              className="btn btn-sm btn-outline border-base-300 rounded-xl gap-1.5"
+            >
+              <RefreshCw className={`size-3.5 ${loading ? "animate-spin" : ""}`} />
+              {loading ? "Refreshing..." : "Refresh Matrix"}
+            </button>
+            <Link to="/admin/admins" className="btn btn-primary btn-sm rounded-xl gap-1.5">
+              <UserCog className="size-4" />
+              Admin Governance
+            </Link>
+          </>
+        }
+      />
 
       {/* 2. Enterprise RBAC Statistics */}
       <section aria-label="RBAC Statistics" className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -561,7 +554,7 @@ export const AdminRolesPage: React.FC = () => {
         </div>
 
         <div className="overflow-x-auto">
-          <table className="table table-sm w-full">
+          <table className="table table-sm admin-table w-full">
             <thead className="bg-base-200/55 text-[11px] uppercase tracking-wider text-base-content/65">
               <tr>
                 <th className="py-3">Administrator</th>

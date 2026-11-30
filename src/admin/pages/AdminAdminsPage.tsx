@@ -423,7 +423,7 @@ export const AdminAdminsPage: React.FC = () => {
   ];
 
   return (
-    <div className="space-y-5">
+    <div className="admin-page-stack">
       <AdminPageHeader
         title="Administrator Governance"
         description="Manage privileged accounts, multi-role assignments, and cryptographic SHA-256 invitations."

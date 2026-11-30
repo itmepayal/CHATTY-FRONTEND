@@ -1,20 +1,6 @@
-const turnUrls = (import.meta?.env?.VITE_TURN_URL || "")
-  .split(",")
-  .map((u) => u.trim())
-  .filter(Boolean);
-
 export const ICE_SERVERS = [
-  { urls: "stun:stun.l.google.com:19302" },
-  { urls: "stun:stun1.l.google.com:19302" },
-  ...(turnUrls.length
-    ? [
-        {
-          urls: turnUrls,
-          username: import.meta?.env?.VITE_TURN_USERNAME,
-          credential: import.meta?.env?.VITE_TURN_CREDENTIAL,
-        },
-      ]
-    : []),
+  { urls: ["stun:stun.l.google.com:19302", "stun:stun1.l.google.com:19302"] },
+  { urls: ["stun:stun.cloudflare.com:3478"] },
 ];
 
 export const AUDIO_CONSTRAINTS = {

@@ -1,22 +1,26 @@
-import React, { useEffect } from "react";
+import React, { useEffect, useRef } from "react";
 import { Link } from "react-router-dom";
 import {
-  Users,
-  UserCheck,
-  Radio,
-  MessageSquare,
-  UsersRound,
-  PhoneCall,
-  Bot,
-  ShieldAlert,
-  KeyRound,
-  RefreshCw,
-  Clock,
-  Lock,
-  ShieldCheck,
-  BarChart3,
-  LifeBuoy,
   Activity,
+  BarChart3,
+  Bot,
+  Clock,
+  Cpu,
+  Database,
+  KeyRound,
+  LifeBuoy,
+  Lock,
+  MessageSquare,
+  PhoneCall,
+  Radio,
+  RefreshCw,
+  Server,
+  ShieldAlert,
+  ShieldCheck,
+  UserCheck,
+  Users,
+  UsersRound,
+  Wifi,
 } from "lucide-react";
 import { useAdminStore } from "../stores/useAdminStore";
 import { usePlatformConfigStore } from "../../store/usePlatformConfigStore";
@@ -24,11 +28,19 @@ import { useAdminPermission } from "../hooks/useAdminPermission";
 import { AdminPageHeader } from "../components/AdminPageHeader";
 import { AdminAccessOverviewPanel } from "../components/AdminAccessOverviewPanel";
 import { AdminStatCard } from "../components/AdminStatCard";
-import { AdminChart } from "../components/AdminChart";
 import { AdminStatusBadge } from "../components/AdminStatusBadge";
 import { AdminLoadingSkeleton } from "../components/AdminLoadingSkeleton";
 import { AdminErrorState } from "../components/AdminErrorState";
-import { formatDateTime, formatRelativeTime } from "../utils/formatters";
+import {
+  AnalyticsAreaChart,
+  AnalyticsDonutChart,
+  AnalyticsLineChart,
+} from "../components/analytics/AnalyticsCharts";
+import {
+  formatDateTime,
+  formatDurationSec,
+  formatRelativeTime,
+} from "../utils/formatters";
 
 export const AdminDashboardPage: React.FC = () => {
   const adminUser = useAdminStore((s) => s.adminUser);
@@ -37,12 +49,29 @@ export const AdminDashboardPage: React.FC = () => {
   const error = useAdminStore((s) => s.dashboardError);
   const fetchDashboard = useAdminStore((s) => s.fetchDashboard);
   const realtimeEvents = useAdminStore((s) => s.realtimeEvents);
+  const socketConnected = useAdminStore((s) => s.socketConnected);
+  const latestHealthHeartbeat = useAdminStore((s) => s.latestHealthHeartbeat);
   const platformConfig = usePlatformConfigStore((s) => s.config);
   const { hasPermission, adminRoles, permissions, isSuperAdmin } =
     useAdminPermission();
+  const refreshTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
 
   useEffect(() => {
     fetchDashboard();
+  }, [fetchDashboard]);
+
+  useEffect(() => {
+    const onDashboardEvent = () => {
+      if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
+      refreshTimerRef.current = setTimeout(() => {
+        fetchDashboard();
+      }, 2500);
+    };
+    window.addEventListener("chatty:admin-dashboard-updated", onDashboardEvent);
+    return () => {
+      window.removeEventListener("chatty:admin-dashboard-updated", onDashboardEvent);
+      if (refreshTimerRef.current) clearTimeout(refreshTimerRef.current);
+    };
   }, [fetchDashboard]);
 
   if (loading && !dashboard) {
@@ -55,8 +84,15 @@ export const AdminDashboardPage: React.FC = () => {
 
   if (!dashboard) return null;
 
-  const { kpis, charts, recentAuditLogs, recentReports, recentSecurityEvents } =
-    dashboard;
+  const {
+    kpis,
+    charts,
+    platformHealth,
+    recentAuditLogs,
+    recentReports,
+    recentSecurityEvents,
+    dataAvailability,
+  } = dashboard;
 
   const canUsers = hasPermission(["users.read", "analytics.read"]);
   const canUsersStrict = hasPermission("users.read");
@@ -69,6 +105,7 @@ export const AdminDashboardPage: React.FC = () => {
   const canAudit = hasPermission("audit.read");
   const canSecurity = hasPermission(["security.read", "security.manage"]);
   const canAdmins = hasPermission("admins.read");
+  const canHealth = hasPermission("system.health.read");
 
   const quickActions = [
     canUsersStrict && { to: "/admin/users", label: "User Directory", icon: <Users className="size-3.5" /> },
@@ -87,14 +124,35 @@ export const AdminDashboardPage: React.FC = () => {
     year: "numeric",
   }).format(new Date());
 
+  const liveOnlineCount =
+    typeof latestHealthHeartbeat?.onlineUsersCount === "number"
+      ? latestHealthHeartbeat.onlineUsersCount
+      : kpis.onlineUsers;
+  const liveUptimeSec =
+    typeof latestHealthHeartbeat?.uptimeSec === "number"
+      ? latestHealthHeartbeat.uptimeSec
+      : platformHealth?.uptimeSec ?? 0;
+  const liveHeapPct =
+    typeof latestHealthHeartbeat?.heapUsagePct === "number"
+      ? latestHealthHeartbeat.heapUsagePct
+      : platformHealth?.heapUsagePct ?? 0;
+
   return (
-    <div className="space-y-6">
+    <div className="admin-page-stack">
       <AdminPageHeader
         title={`Welcome back, ${adminUser?.fullName?.split(" ")[0] || "Admin"}`}
         badge={
           <div className="flex flex-wrap items-center gap-2">
             <span className="badge badge-sm badge-ghost font-medium tabular-nums">
               {todayLabel}
+            </span>
+            <span
+              className={`badge badge-sm font-semibold gap-1 ${
+                socketConnected ? "badge-success badge-outline" : "badge-ghost"
+              }`}
+            >
+              <Radio className="size-3" />
+              {socketConnected ? "Live Sync" : "Disconnected"}
             </span>
             <Link
               to="/admin/settings"
@@ -114,7 +172,7 @@ export const AdminDashboardPage: React.FC = () => {
             </Link>
           </div>
         }
-        description={`Permission-scoped operational telemetry synced from MongoDB and Socket.IO • Updated ${formatRelativeTime(
+        description={`Permission-scoped operational telemetry synced from MongoDB & Socket.IO • Updated ${formatRelativeTime(
           dashboard.generatedAt,
         )}`}
         actions={
@@ -141,7 +199,74 @@ export const AdminDashboardPage: React.FC = () => {
         quickActions={quickActions}
       />
 
-      {/* Role-Scoped Primary KPIs */}
+      {/* Section B: Platform Health Overview */}
+      {platformHealth && (
+        <section
+          aria-label="Platform Health Overview"
+          className="admin-surface p-4 sm:p-5 space-y-3"
+        >
+          <div className="flex flex-wrap items-center justify-between gap-2 pb-2 border-b border-base-300/60">
+            <h2 className="text-sm font-bold text-base-content">Platform Health</h2>
+            {canHealth && (
+              <Link to="/admin/system-health" className="text-xs font-medium text-primary hover:underline">
+                System Observability →
+              </Link>
+            )}
+          </div>
+          <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3 text-xs">
+            <div className="admin-surface-subtle p-3 space-y-1">
+              <div className="flex items-center gap-1.5 text-base-content/60">
+                <Server className="size-3.5 text-success" />
+                <span>API Server</span>
+              </div>
+              <p className="font-bold capitalize text-success">{platformHealth.api}</p>
+            </div>
+            <div className="admin-surface-subtle p-3 space-y-1">
+              <div className="flex items-center gap-1.5 text-base-content/60">
+                <Database className="size-3.5 text-primary" />
+                <span>MongoDB</span>
+              </div>
+              <p className="font-bold capitalize">{platformHealth.mongodb}</p>
+            </div>
+            <div className="admin-surface-subtle p-3 space-y-1">
+              <div className="flex items-center gap-1.5 text-base-content/60">
+                <Wifi className="size-3.5 text-success" />
+                <span>Socket.IO</span>
+              </div>
+              <p className="font-bold capitalize">
+                {platformHealth.socketIo} ({platformHealth.activeSocketConnections})
+              </p>
+            </div>
+            <div className="admin-surface-subtle p-3 space-y-1">
+              <div className="flex items-center gap-1.5 text-base-content/60">
+                <Cpu className="size-3.5 text-info" />
+                <span>Heap / CPU</span>
+              </div>
+              <p className="font-bold tabular-nums">
+                {liveHeapPct}% • {platformHealth.cpuUtilizationPct}%
+              </p>
+            </div>
+            <div className="admin-surface-subtle p-3 space-y-1">
+              <div className="flex items-center gap-1.5 text-base-content/60">
+                <Clock className="size-3.5 text-secondary" />
+                <span>Uptime</span>
+              </div>
+              <p className="font-bold tabular-nums">{formatDurationSec(liveUptimeSec)}</p>
+            </div>
+            <div className="admin-surface-subtle p-3 space-y-1">
+              <div className="flex items-center gap-1.5 text-base-content/60">
+                <Database className="size-3.5 text-base-content/50" />
+                <span>Redis Cache</span>
+              </div>
+              <p className="font-semibold text-base-content/60">
+                {platformHealth.redis === "configured" ? "Configured" : "Not Available"}
+              </p>
+            </div>
+          </div>
+        </section>
+      )}
+
+      {/* Section C: Role-Scoped Primary KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
         {canUsers && kpis.totalUsers !== null && (
           <AdminStatCard
@@ -153,10 +278,10 @@ export const AdminDashboardPage: React.FC = () => {
             to={canUsersStrict ? "/admin/users" : undefined}
           />
         )}
-        {canUsers && kpis.onlineUsers !== null && (
+        {canUsers && liveOnlineCount !== null && (
           <AdminStatCard
             title="Online Right Now"
-            value={kpis.onlineUsers}
+            value={liveOnlineCount}
             subtitle={`DAU: ${kpis.dau ?? 0} • MAU: ${kpis.mau ?? 0}`}
             icon={<Radio className="size-5" />}
             accent="success"
@@ -167,7 +292,7 @@ export const AdminDashboardPage: React.FC = () => {
           <AdminStatCard
             title="Account Health"
             value={kpis.activeUsers}
-            subtitle={`${kpis.suspendedUsers ?? 0} suspended • ${kpis.bannedUsers ?? 0} banned`}
+            subtitle={`${kpis.suspendedUsers ?? 0} suspended • ${kpis.bannedUsers ?? 0} banned • ${kpis.deactivatedUsers ?? 0} deactivated`}
             icon={<UserCheck className="size-5" />}
             accent="info"
             to={canUsersStrict ? "/admin/users" : undefined}
@@ -197,7 +322,7 @@ export const AdminDashboardPage: React.FC = () => {
           <AdminStatCard
             title="Groups"
             value={kpis.totalGroups}
-            subtitle={`${kpis.activeGroups ?? 0} active • ${kpis.suspendedGroups ?? 0} suspended`}
+            subtitle={`${kpis.activeGroups ?? 0} active • ${kpis.suspendedGroups ?? 0} suspended • ${kpis.restrictedGroups ?? 0} restricted`}
             icon={<UsersRound className="size-5" />}
             accent="primary"
             to={hasPermission("groups.read") ? "/admin/groups" : undefined}
@@ -219,8 +344,8 @@ export const AdminDashboardPage: React.FC = () => {
             value={kpis.activeSessions}
             subtitle={
               kpis.activeStories !== null
-                ? `${kpis.activeStories} active 24h stories`
-                : "Valid non-revoked sessions"
+                ? `${kpis.activeStories} active 24h stories • ${kpis.revokedSessions ?? 0} revoked`
+                : `${kpis.revokedSessions ?? 0} revoked • ${kpis.expiredSessions ?? 0} expired`
             }
             icon={<KeyRound className="size-5" />}
             accent="primary"
@@ -229,14 +354,14 @@ export const AdminDashboardPage: React.FC = () => {
         )}
       </div>
 
-      {/* Honest Telemetry & Untracked Transparency Cards */}
+      {/* Telemetry & Untracked Transparency Cards */}
       {(canAi || canCalls || canAnalytics) && (
         <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
           {canAi && kpis.aiRequestsMonth !== null && (
             <AdminStatCard
               title="AI Requests (Month)"
               value={kpis.aiRequestsMonth}
-              subtitle={`${kpis.aiActiveUsersMonth ?? 0} active users • Gemini ${
+              subtitle={`${kpis.aiSuccessfulRequestsMonth ?? 0} ok • ${kpis.aiFailedRequestsMonth ?? 0} failed • Gemini ${
                 kpis.aiGeminiConfigured ? "Configured" : "Not Set"
               }`}
               icon={<Bot className="size-5" />}
@@ -248,7 +373,13 @@ export const AdminDashboardPage: React.FC = () => {
             <AdminStatCard
               title="AI Token Cost"
               value={kpis.aiEstimatedCostUsd}
-              unavailableReason="AIUsage counts requests; token billing not logged"
+              unavailableReason={
+                dataAvailability.aiTokensTracked &&
+                kpis.aiTotalTokensMonth !== null &&
+                kpis.aiTotalTokensMonth !== undefined
+                  ? `${kpis.aiTotalTokensMonth.toLocaleString()} tokens logged; USD billing table not configured`
+                  : "AIUsage counts requests; USD billing table not configured"
+              }
               icon={<Bot className="size-5" />}
               accent="info"
             />
@@ -256,10 +387,20 @@ export const AdminDashboardPage: React.FC = () => {
           {canCalls && (
             <AdminStatCard
               title="WebRTC Packet Loss"
-              value={kpis.webRtcPacketLossPercent}
-              unavailableReason="Peer-to-peer RTP stats are not persisted server-side"
+              value={
+                kpis.webRtcPacketLossPercent !== null && kpis.webRtcPacketLossPercent !== undefined
+                  ? `${kpis.webRtcPacketLossPercent}%`
+                  : null
+              }
+              subtitle={
+                kpis.webRtcPacketLossPercent !== null
+                  ? `RTT ${kpis.webRtcAvgRttMs ?? 0}ms • Jitter ${kpis.webRtcAvgJitterMs ?? 0}ms${kpis.webRtcTelemetryStale ? " (stale)" : ""}`
+                  : undefined
+              }
+              unavailableReason="No CallTelemetry RTP samples recorded in last 24h"
               icon={<Activity className="size-5" />}
               accent="warning"
+              to={hasPermission("calls.read") ? "/admin/calls" : undefined}
             />
           )}
           {canAnalytics && (
@@ -274,37 +415,58 @@ export const AdminDashboardPage: React.FC = () => {
         </div>
       )}
 
-      {/* Scoped 7-day charts */}
-      {(canUsers || canAnalytics) && (
+      {/* Section D: Multi-Type 7-Day Charts */}
+      {(canUsers || canAnalytics || canCalls) && (
         <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
           {canUsers && (
-            <AdminChart
+            <AnalyticsAreaChart
               title="7-Day User Registrations"
-              subtitle="Daily new accounts recorded in MongoDB"
-              primaryLabel="New Users"
-              data={charts.dailyActivity7d.map((d) => ({
-                label: d.date,
-                value: d.newUsers,
-              }))}
+              subtitle="Daily new accounts recorded in MongoDB (UTC)"
+              data={charts.dailyActivity7d || []}
+              series={[{ key: "newUsers", label: "New Users", color: "#f97316" }]}
             />
           )}
           {canAnalytics && (
-            <AdminChart
-              title="7-Day Messaging Volume"
-              subtitle="Direct vs Group encrypted & standard message counts"
-              primaryLabel="Direct Messages"
-              secondaryLabel="Group Messages"
-              data={charts.dailyActivity7d.map((d) => ({
-                label: d.date,
-                value: d.directMessages,
-                secondaryValue: d.groupMessages,
-              }))}
+            <AnalyticsAreaChart
+              title="7-Day Messaging Volume (Stacked)"
+              subtitle="Direct vs Group message counts (E2EE metadata only)"
+              data={charts.dailyActivity7d || []}
+              stacked
+              series={[
+                { key: "directMessages", label: "Direct Messages", color: "#f97316" },
+                { key: "groupMessages", label: "Group Messages", color: "#a855f7" },
+              ]}
+            />
+          )}
+          {canCalls && (
+            <AnalyticsLineChart
+              title="7-Day Call Activity"
+              subtitle="1:1 Audio, 1:1 Video, and Group calls"
+              data={charts.dailyActivity7d || []}
+              series={[
+                { key: "audioCalls", label: "Audio", color: "#22c55e" },
+                { key: "videoCalls", label: "Video", color: "#f97316" },
+                { key: "groupCalls", label: "Group", color: "#38bdf8" },
+              ]}
+            />
+          )}
+          {canUsers && (charts.userStatusDistribution?.length ?? 0) > 0 && (
+            <AnalyticsDonutChart
+              title="User Account Distribution"
+              subtitle="Active, Suspended, Banned, and Deactivated accounts"
+              centerLabel="Accounts"
+              slices={[
+                { key: "active", label: "Active", count: kpis.activeUsers ?? 0, color: "#22c55e" },
+                { key: "suspended", label: "Suspended", count: kpis.suspendedUsers ?? 0, color: "#eab308" },
+                { key: "banned", label: "Banned", count: kpis.bannedUsers ?? 0, color: "#ef4444" },
+                { key: "deactivated", label: "Deactivated", count: kpis.deactivatedUsers ?? 0, color: "#94a3b8" },
+              ]}
             />
           )}
         </div>
       )}
 
-      {/* Scoped Recent Activity Feeds */}
+      {/* Section E: Scoped Recent Operational Activity Feeds */}
       {(canReports || canAudit || canSecurity) && (
         <div className="grid grid-cols-1 lg:grid-cols-3 gap-4">
           {canReports && (
@@ -321,7 +483,7 @@ export const AdminDashboardPage: React.FC = () => {
                 </p>
               ) : (
                 <div className="divide-y divide-base-300/60">
-                  {recentReports.map((r) => (
+                  {recentReports.map((r: any) => (
                     <Link
                       key={r._id}
                       to={`/admin/moderation/${r._id}`}
@@ -329,8 +491,8 @@ export const AdminDashboardPage: React.FC = () => {
                     >
                       <div className="min-w-0">
                         <p className="text-xs font-semibold truncate">
-                          {r.reportedUserId?.fullName || "User"} •{" "}
-                          <span className="capitalize">{r.reason.replace(/_/g, " ")}</span>
+                          {r.groupId?.name || r.reportedUserId?.fullName || "Target"} •{" "}
+                          <span className="capitalize">{String(r.reason || "").replace(/_/g, " ")}</span>
                         </p>
                         <p className="text-[11px] text-base-content/55 truncate">
                           {formatRelativeTime(r.createdAt)}
@@ -379,7 +541,7 @@ export const AdminDashboardPage: React.FC = () => {
           {canSecurity && (
             <div className="admin-surface p-4 sm:p-5 space-y-3">
               <div className="flex items-center justify-between pb-2 border-b border-base-300/60">
-                <h3 className="text-sm font-bold text-base-content">Security & Live Feed</h3>
+                <h3 className="text-sm font-bold text-base-content">Security &amp; Live Feed</h3>
                 <Link to="/admin/security" className="text-xs font-medium text-primary hover:underline">
                   Security Ops
                 </Link>

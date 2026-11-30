@@ -31,6 +31,7 @@ interface AdminStoreState {
 
   socketConnected: boolean;
   realtimeEvents: RealtimeAdminFeedEvent[];
+  latestHealthHeartbeat: Record<string, unknown> | null;
   unreadAlertsCount: number;
 
   dashboard: DashboardOverview | null;
@@ -48,6 +49,7 @@ interface AdminStoreState {
   setMobileSidebarOpen: (open: boolean) => void;
 
   setSocketConnected: (connected: boolean) => void;
+  setLatestHealthHeartbeat: (payload: Record<string, unknown> | null) => void;
   pushRealtimeEvent: (event: string, payload: Record<string, unknown>) => void;
   clearUnreadAlerts: () => void;
 
@@ -67,6 +69,7 @@ export const useAdminStore = create<AdminStoreState>((set, get) => ({
 
   socketConnected: false,
   realtimeEvents: [],
+  latestHealthHeartbeat: null,
   unreadAlertsCount: 0,
 
   dashboard: null,
@@ -213,13 +216,24 @@ export const useAdminStore = create<AdminStoreState>((set, get) => ({
 
   setSocketConnected: (connected) => set({ socketConnected: connected }),
 
+  setLatestHealthHeartbeat: (payload) => set({ latestHealthHeartbeat: payload }),
+
   pushRealtimeEvent: (event, payload) =>
     set((s) => {
+      const nowMs = Date.now();
+      const latest = s.realtimeEvents[0];
+      if (
+        latest &&
+        latest.event === event &&
+        nowMs - new Date(latest.receivedAt).getTime() < 2000
+      ) {
+        return s;
+      }
       const next: RealtimeAdminFeedEvent = {
-        id: `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`,
+        id: `${nowMs}-${Math.random().toString(36).slice(2, 8)}`,
         event,
         payload,
-        receivedAt: new Date().toISOString(),
+        receivedAt: new Date(nowMs).toISOString(),
       };
       return {
         realtimeEvents: [next, ...s.realtimeEvents].slice(0, 40),

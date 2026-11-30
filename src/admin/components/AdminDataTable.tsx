@@ -57,10 +57,10 @@ export function AdminDataTable<T>({
   }
 
   return (
-    <div className="admin-surface overflow-hidden">
+    <div className="admin-table-shell">
       <div className="overflow-x-auto">
-        <table className="table table-sm w-full">
-          <thead className="bg-base-200/55 text-base-content/65 text-[11px] font-semibold uppercase tracking-wider border-b border-base-300/80">
+        <table className="table table-sm admin-table w-full">
+          <thead>
             <tr>
               {columns.map((col) => (
                 <th key={col.key} className={`py-3 ${col.className || ""}`}>

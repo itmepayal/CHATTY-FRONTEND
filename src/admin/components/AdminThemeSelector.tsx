@@ -162,12 +162,13 @@ export const AdminThemeSelector: React.FC<AdminThemeSelectorProps> = ({
         } ${compact ? "btn-square" : "px-2.5 gap-2"}`}
         aria-haspopup="dialog"
         aria-expanded={open}
-        aria-label="Select dashboard theme"
-        title={`Theme: ${currentTheme}`}
+        aria-label={`UI theme: ${currentTheme}. Click to switch theme`}
+        title={`Active UI Theme: ${currentTheme} (click to change)`}
       >
         <Palette className="size-4 shrink-0" />
         {!compact && (
-          <span className="hidden xl:inline text-xs font-medium capitalize max-w-24 truncate">
+          <span className="hidden xl:inline text-xs font-medium capitalize max-w-32 truncate">
+            <span className="text-base-content/50 font-normal mr-1">Theme:</span>
             {currentTheme}
           </span>
         )}

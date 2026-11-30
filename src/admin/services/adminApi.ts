@@ -136,23 +136,36 @@ export const adminApi = {
     return unwrap<DashboardOverview>(res);
   },
 
-  async getAnalytics(days = 14) {
+  async getAnalytics(params: number | Record<string, string | number | undefined> = 14) {
+    const queryParams = typeof params === "number" ? { days: params } : params;
     const res = await axiosInstance.get("/admin/analytics", {
-      params: { days },
+      params: queryParams,
       withCredentials: true,
       headers: authHeaders(),
     });
     return unwrap<Record<string, any>>(res);
   },
 
-  async exportAnalyticsCsv(days = 14): Promise<Blob> {
+  async exportAnalyticsCsv(
+    params: number | Record<string, string | number | undefined> = 14,
+  ): Promise<Blob> {
+    const queryParams = typeof params === "number" ? { days: params } : params;
     const res = await axiosInstance.get("/admin/analytics/export", {
-      params: { days },
+      params: queryParams,
       responseType: "blob",
       withCredentials: true,
       headers: authHeaders(),
     });
     return res.data as Blob;
+  },
+
+  async exportAnalyticsReport(params: Record<string, string | number | undefined> = {}) {
+    const res = await axiosInstance.get("/admin/analytics/export-report", {
+      params,
+      withCredentials: true,
+      headers: authHeaders(),
+    });
+    return unwrap<Record<string, any>>(res);
   },
 
   async listUsers(params: Record<string, string | number | undefined>) {
@@ -261,6 +274,24 @@ export const adminApi = {
   },
 
   // Groups
+  async getGroupsSummary(params?: Record<string, string | number | undefined>) {
+    const res = await axiosInstance.get("/admin/groups/summary", {
+      params,
+      withCredentials: true,
+      headers: authHeaders(),
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async getGroupsAnalytics(params?: Record<string, string | number | undefined>) {
+    const res = await axiosInstance.get("/admin/groups/analytics", {
+      params,
+      withCredentials: true,
+      headers: authHeaders(),
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
   async listGroups(params: Record<string, string | number | undefined>) {
     const res = await axiosInstance.get("/admin/groups", {
       params,
@@ -270,11 +301,40 @@ export const adminApi = {
     return unwrap<Record<string, any>>(res);
   },
 
+  async exportGroupsCsv(params: Record<string, string | number | undefined>) {
+    const res = await axiosInstance.get("/admin/groups/export", {
+      params,
+      withCredentials: true,
+      headers: authHeaders(),
+      responseType: "blob",
+    });
+    return res.data as Blob;
+  },
+
   async getGroupDetails(groupId: string) {
     const res = await axiosInstance.get(`/admin/groups/${groupId}`, {
       withCredentials: true,
       headers: authHeaders(),
     });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async restrictGroup(
+    groupId: string,
+    payload: {
+      disableInvites?: boolean;
+      disableMemberAdd?: boolean;
+      restrictMetadataEdit?: boolean;
+      restrictRoleChanges?: boolean;
+      restrictMessaging?: boolean;
+      reason: string;
+    },
+  ) {
+    const res = await axiosInstance.post(
+      `/admin/groups/${groupId}/restrict`,
+      payload,
+      { withCredentials: true, headers: authHeaders() },
+    );
     return unwrap<Record<string, any>>(res);
   },
 
@@ -287,18 +347,128 @@ export const adminApi = {
     return unwrap<Record<string, any>>(res);
   },
 
-  async reactivateGroup(groupId: string) {
+  async reactivateGroup(groupId: string, reason?: string) {
     const res = await axiosInstance.post(
-      `/admin/groups/${groupId}/reactivate`,
-      {},
+      `/admin/groups/${groupId}/restore`,
+      { reason },
       { withCredentials: true, headers: authHeaders() },
     );
     return unwrap<Record<string, any>>(res);
   },
 
-  async deleteGroup(groupId: string, reason?: string) {
+  async archiveGroup(groupId: string, reason: string) {
+    const res = await axiosInstance.post(
+      `/admin/groups/${groupId}/archive`,
+      { reason },
+      { withCredentials: true, headers: authHeaders() },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async deleteGroup(
+    groupId: string,
+    reason?: string,
+    options?: { confirmName?: string; hardDelete?: boolean },
+  ) {
     const res = await axiosInstance.delete(`/admin/groups/${groupId}`, {
-      data: { reason },
+      data: { reason, ...options },
+      withCredentials: true,
+      headers: authHeaders(),
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async updateGroupConfig(groupId: string, payload: Record<string, any>) {
+    const res = await axiosInstance.patch(
+      `/admin/groups/${groupId}/config`,
+      payload,
+      { withCredentials: true, headers: authHeaders() },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async manageGroupMember(
+    groupId: string,
+    userId: string,
+    action: "remove" | "suspend" | "restore" | "role",
+    payload: { role?: "admin" | "member"; reason?: string },
+  ) {
+    if (action === "role") {
+      const res = await axiosInstance.patch(
+        `/admin/groups/${groupId}/members/${userId}/role`,
+        payload,
+        { withCredentials: true, headers: authHeaders() },
+      );
+      return unwrap<Record<string, any>>(res);
+    }
+    const res = await axiosInstance.post(
+      `/admin/groups/${groupId}/members/${userId}/${action}`,
+      payload,
+      { withCredentials: true, headers: authHeaders() },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async transferGroupOwnership(
+    groupId: string,
+    newOwnerId: string,
+    reason: string,
+  ) {
+    const res = await axiosInstance.post(
+      `/admin/groups/${groupId}/transfer-ownership`,
+      { newOwnerId, reason },
+      { withCredentials: true, headers: authHeaders() },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async bulkGroupsAction(payload: {
+    groupIds: string[];
+    action: "suspend" | "restore" | "archive";
+    reason: string;
+  }) {
+    const res = await axiosInstance.post("/admin/groups/bulk", payload, {
+      withCredentials: true,
+      headers: authHeaders(),
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async getGroupModerationWorkspace(params?: Record<string, string | number | undefined>) {
+    const res = await axiosInstance.get("/admin/groups/moderation", {
+      params,
+      withCredentials: true,
+      headers: authHeaders(),
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async updateGroupModerationReport(
+    reportId: string,
+    payload: Record<string, any>,
+  ) {
+    const res = await axiosInstance.patch(
+      `/admin/groups/moderation/${reportId}`,
+      payload,
+      { withCredentials: true, headers: authHeaders() },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async getGroupSecurityEvents(params?: Record<string, string | number | undefined>, groupId?: string) {
+    const url = groupId ? `/admin/groups/${groupId}/security` : "/admin/groups/security";
+    const res = await axiosInstance.get(url, {
+      params,
+      withCredentials: true,
+      headers: authHeaders(),
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async getGroupAuditLogs(params?: Record<string, string | number | undefined>, groupId?: string) {
+    const url = groupId ? `/admin/groups/${groupId}/audit` : "/admin/groups/audit";
+    const res = await axiosInstance.get(url, {
+      params,
       withCredentials: true,
       headers: authHeaders(),
     });
@@ -361,13 +531,51 @@ export const adminApi = {
     return unwrap<Record<string, any>>(res);
   },
 
+  async getAiModerationReportDetails(reportId: string) {
+    const res = await axiosInstance.get(
+      `/admin/moderation/ai-reports/${reportId}`,
+      {
+        withCredentials: true,
+        headers: authHeaders(),
+      },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
   async updateAiModerationReport(
     reportId: string,
-    payload: { status: string; note?: string },
+    payload: { status: string; note?: string; actionTaken?: string },
   ) {
     const res = await axiosInstance.patch(
       `/admin/moderation/ai-reports/${reportId}`,
       payload,
+      { withCredentials: true, headers: authHeaders() },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async escalateReport(reportId: string, reason: string) {
+    const res = await axiosInstance.post(
+      `/admin/moderation/reports/${reportId}/escalate`,
+      { reason },
+      { withCredentials: true, headers: authHeaders() },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async reopenReport(reportId: string, reason: string) {
+    const res = await axiosInstance.post(
+      `/admin/moderation/reports/${reportId}/reopen`,
+      { reason },
+      { withCredentials: true, headers: authHeaders() },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async escalateAiModerationReport(reportId: string, reason: string) {
+    const res = await axiosInstance.post(
+      `/admin/moderation/ai-reports/${reportId}/escalate`,
+      { reason },
       { withCredentials: true, headers: authHeaders() },
     );
     return unwrap<Record<string, any>>(res);
@@ -383,20 +591,68 @@ export const adminApi = {
     return unwrap<Record<string, any>>(res);
   },
 
+  async getCallsSummary(params?: Record<string, string | number | undefined>) {
+    const res = await axiosInstance.get("/admin/calls/summary", {
+      params,
+      withCredentials: true,
+      headers: authHeaders(),
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async getLiveCalls() {
+    const res = await axiosInstance.get("/admin/calls/live", {
+      withCredentials: true,
+      headers: authHeaders(),
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async getCallDetails(id: string, kind?: "direct" | "group") {
+    const res = await axiosInstance.get(`/admin/calls/${encodeURIComponent(id)}`, {
+      params: kind ? { kind } : undefined,
+      withCredentials: true,
+      headers: authHeaders(),
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async endCallByAdmin(
+    id: string,
+    payload: { kind?: "direct" | "group"; reason: string },
+  ) {
+    const res = await axiosInstance.post(
+      `/admin/calls/${encodeURIComponent(id)}/end`,
+      payload,
+      { withCredentials: true, headers: authHeaders() },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async exportCallsCsv(params: Record<string, string | number | undefined>) {
+    const res = await axiosInstance.get("/admin/calls/export", {
+      params,
+      withCredentials: true,
+      headers: authHeaders(),
+      responseType: "blob",
+    });
+    return res.data as Blob;
+  },
+
   async terminateCall(
     callId: string,
     kind: "direct" | "group",
     reason?: string,
   ) {
     const res = await axiosInstance.post(
-      `/admin/calls/${callId}/terminate`,
+      `/admin/calls/${encodeURIComponent(callId)}/terminate`,
       { kind, reason },
       { withCredentials: true, headers: authHeaders() },
     );
     return unwrap<Record<string, any>>(res);
   },
 
-  // AI
+  // AI Operations & Control Center
   async getAiOverview(params: Record<string, string | number | undefined>) {
     const res = await axiosInstance.get("/admin/ai", {
       params,
@@ -430,9 +686,166 @@ export const adminApi = {
     return unwrap<Record<string, any>>(res);
   },
 
+  async testGeminiProvider() {
+    const res = await axiosInstance.post(
+      "/admin/ai/provider/test",
+      {},
+      {
+        withCredentials: true,
+        headers: authHeaders(),
+      },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async updateAiProviderConfig(payload: {
+    geminiEnabled?: boolean;
+    primaryModel?: string;
+    fallbackModels?: string[];
+    reason?: string;
+  }) {
+    const res = await axiosInstance.patch(
+      "/admin/ai/provider/config",
+      payload,
+      {
+        withCredentials: true,
+        headers: authHeaders(),
+      },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async updateAiFeaturePolicy(
+    featureKey: string,
+    payload: {
+      enabled?: boolean;
+      dailyUserLimit?: number | null;
+      allowedRoles?: string[];
+      disabledReason?: string;
+      reason?: string;
+    },
+  ) {
+    const res = await axiosInstance.patch(
+      `/admin/ai/features/${featureKey}`,
+      payload,
+      {
+        withCredentials: true,
+        headers: authHeaders(),
+      },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async updateAiQuotaDefaults(payload: {
+    defaultAiMonthlyQuota?: {
+      text?: number;
+      images?: number;
+      voiceMinutes?: number;
+      analysis?: number;
+    };
+    enforceUserQuotas?: boolean;
+    quotaWarningThresholds?: number[];
+    reason?: string;
+  }) {
+    const res = await axiosInstance.patch(
+      "/admin/ai/quotas-defaults",
+      payload,
+      {
+        withCredentials: true,
+        headers: authHeaders(),
+      },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async listAiUsersUsage(params: Record<string, string | number | undefined>) {
+    const res = await axiosInstance.get("/admin/ai/users", {
+      params,
+      withCredentials: true,
+      headers: authHeaders(),
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async getAiUserDetail(userId: string, month?: string) {
+    const res = await axiosInstance.get(`/admin/ai/users/${userId}`, {
+      params: month ? { month } : undefined,
+      withCredentials: true,
+      headers: authHeaders(),
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async updateAiUserRestriction(
+    userId: string,
+    payload: {
+      aiDisabled?: boolean;
+      blockedFeatures?: string[];
+      customDailyCap?: number | null;
+      reason?: string;
+    },
+  ) {
+    const res = await axiosInstance.patch(
+      `/admin/ai/users/${userId}/restriction`,
+      payload,
+      {
+        withCredentials: true,
+        headers: authHeaders(),
+      },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async listAiRequestLogs(params: Record<string, string | number | undefined>) {
+    const res = await axiosInstance.get("/admin/ai/logs", {
+      params,
+      withCredentials: true,
+      headers: authHeaders(),
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async listAiAuditLogs(params: Record<string, string | number | undefined>) {
+    const res = await axiosInstance.get("/admin/ai/audit-logs", {
+      params,
+      withCredentials: true,
+      headers: authHeaders(),
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async abortActiveAiRequests(payload: { disableGemini?: boolean; reason?: string }) {
+    const res = await axiosInstance.post(
+      "/admin/ai/abort-active",
+      payload,
+      {
+        withCredentials: true,
+        headers: authHeaders(),
+      },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
   // Stories
   async listStories(params: Record<string, string | number | undefined>) {
     const res = await axiosInstance.get("/admin/stories", {
+      params,
+      withCredentials: true,
+      headers: authHeaders(),
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async getStoryDetails(storyId: string) {
+    const res = await axiosInstance.get(`/admin/stories/${storyId}`, {
+      withCredentials: true,
+      headers: authHeaders(),
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async listStoryAuditLogs(params: Record<string, string | number | undefined>) {
+    const res = await axiosInstance.get("/admin/stories/audit-logs", {
       params,
       withCredentials: true,
       headers: authHeaders(),
@@ -449,7 +862,7 @@ export const adminApi = {
     return unwrap<Record<string, any>>(res);
   },
 
-  // Notifications
+  // Notifications & Broadcast Control Center
   async getNotificationsOverview(
     params: Record<string, string | number | undefined>,
   ) {
@@ -461,13 +874,41 @@ export const adminApi = {
     return unwrap<Record<string, any>>(res);
   },
 
+  async previewNotificationAudience(
+    params: Record<string, string | number | undefined>,
+  ) {
+    const res = await axiosInstance.get("/admin/notifications/audiences/preview", {
+      params,
+      withCredentials: true,
+      headers: authHeaders(),
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
   async broadcastNotification(payload: {
     title: string;
     body: string;
-    type: "system_announcement" | "system_maintenance";
-    priority: "normal" | "high" | "critical";
-    targetScope: "all_active" | "admins_only" | "specific_users";
+    type:
+      | "system_announcement"
+      | "system_maintenance"
+      | "system_alert"
+      | "security_alert"
+      | "feature_announcement"
+      | "platform_update";
+    priority: "low" | "normal" | "high" | "critical";
+    targetScope:
+      | "all_active"
+      | "all_registered"
+      | "online_users"
+      | "offline_users"
+      | "admins_only"
+      | "specific_users"
+      | "specific_groups";
     userIds?: string[];
+    groupIds?: string[];
+    scheduledFor?: string | null;
+    timezone?: string;
+    idempotencyKey?: string;
   }) {
     const res = await axiosInstance.post(
       "/admin/notifications/broadcast",
@@ -477,6 +918,120 @@ export const adminApi = {
         headers: authHeaders(),
       },
     );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async getNotificationBroadcastDetails(
+    broadcastId: string,
+    params?: Record<string, string | number | undefined>,
+  ) {
+    const res = await axiosInstance.get(
+      `/admin/notifications/broadcasts/${broadcastId}`,
+      {
+        params,
+        withCredentials: true,
+        headers: authHeaders(),
+      },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async updateScheduledBroadcast(
+    broadcastId: string,
+    payload: {
+      title?: string;
+      body?: string;
+      type?: string;
+      priority?: string;
+      scheduledFor?: string;
+      timezone?: string;
+    },
+  ) {
+    const res = await axiosInstance.patch(
+      `/admin/notifications/broadcasts/${broadcastId}`,
+      payload,
+      {
+        withCredentials: true,
+        headers: authHeaders(),
+      },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async cancelNotificationBroadcast(broadcastId: string, reason?: string) {
+    const res = await axiosInstance.post(
+      `/admin/notifications/broadcasts/${broadcastId}/cancel`,
+      { reason },
+      {
+        withCredentials: true,
+        headers: authHeaders(),
+      },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async listNotificationDeliveries(
+    params: Record<string, string | number | undefined>,
+  ) {
+    const res = await axiosInstance.get("/admin/notifications/deliveries", {
+      params,
+      withCredentials: true,
+      headers: authHeaders(),
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async retryNotificationDelivery(logId: string) {
+    const res = await axiosInstance.post(
+      `/admin/notifications/deliveries/${logId}/retry`,
+      {},
+      {
+        withCredentials: true,
+        headers: authHeaders(),
+      },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async retryBroadcastFailures(broadcastId: string) {
+    const res = await axiosInstance.post(
+      `/admin/notifications/broadcasts/${broadcastId}/retry-failed`,
+      {},
+      {
+        withCredentials: true,
+        headers: authHeaders(),
+      },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async updateNotificationPolicy(payload: {
+    maxBatchRecipients?: number;
+    maxRetryAttempts?: number;
+    allowScheduledBroadcasts?: boolean;
+    criticalBypassQuietHours?: boolean;
+    requireConfirmAboveRecipients?: number;
+    reason?: string;
+  }) {
+    const res = await axiosInstance.patch(
+      "/admin/notifications/policy",
+      payload,
+      {
+        withCredentials: true,
+        headers: authHeaders(),
+      },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async listNotificationAuditLogs(
+    params: Record<string, string | number | undefined>,
+  ) {
+    const res = await axiosInstance.get("/admin/notifications/audit-logs", {
+      params,
+      withCredentials: true,
+      headers: authHeaders(),
+    });
     return unwrap<Record<string, any>>(res);
   },
 
@@ -540,7 +1095,7 @@ export const adminApi = {
     return unwrap<Record<string, any>>(res);
   },
 
-  // Badges (reuses existing /badges/admin endpoints)
+  // Badges (Enterprise Super Admin Governance)
   async getBadgesCatalog() {
     const res = await axiosInstance.get("/badges/catalog", {
       withCredentials: true,
@@ -549,10 +1104,59 @@ export const adminApi = {
     return unwrap<Record<string, any>>(res);
   },
 
-  async getBadgeAuditLogs() {
-    const res = await axiosInstance.get("/badges/admin/audit-logs", {
+  async getBadgesOverview() {
+    const res = await axiosInstance.get("/badges/admin/overview", {
       withCredentials: true,
       headers: authHeaders(),
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async listAdminBadges(
+    params?: Record<string, string | number | boolean | undefined>,
+    signal?: AbortSignal,
+  ) {
+    const res = await axiosInstance.get("/badges/admin/badges", {
+      params,
+      withCredentials: true,
+      headers: authHeaders(),
+      signal,
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async getAdminBadgeDetail(badgeId: string) {
+    const res = await axiosInstance.get(`/badges/admin/badges/${badgeId}`, {
+      withCredentials: true,
+      headers: authHeaders(),
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async getBadgeRecipients(
+    badgeId: string,
+    params?: Record<string, string | number | undefined>,
+  ) {
+    const res = await axiosInstance.get(
+      `/badges/admin/badges/${badgeId}/recipients`,
+      {
+        params,
+        withCredentials: true,
+        headers: authHeaders(),
+      },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async getBadgeAuditLogs(
+    params?: Record<string, string | number | undefined>,
+    signal?: AbortSignal,
+  ) {
+    const res = await axiosInstance.get("/badges/admin/audit-logs", {
+      params,
+      withCredentials: true,
+      headers: authHeaders(),
+      signal,
     });
     return unwrap<Record<string, any>>(res);
   },
@@ -565,11 +1169,125 @@ export const adminApi = {
     return unwrap<Record<string, any>>(res);
   },
 
+  async uploadBadgeArtwork(file: File) {
+    const formData = new FormData();
+    formData.append("artwork", file);
+    const res = await axiosInstance.post(
+      "/badges/admin/upload-artwork",
+      formData,
+      {
+        withCredentials: true,
+        headers: {
+          ...authHeaders(),
+          "Content-Type": "multipart/form-data",
+        },
+      },
+    );
+    return unwrap<{ url: string; publicId?: string | null }>(res);
+  },
+
+  async updateBadge(badgeId: string, payload: Record<string, unknown>) {
+    const res = await axiosInstance.patch(
+      `/badges/admin/badges/${badgeId}`,
+      payload,
+      {
+        withCredentials: true,
+        headers: authHeaders(),
+      },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async updateBadgeStatus(
+    badgeId: string,
+    payload: { status: "draft" | "active" | "disabled" | "archived"; reason: string },
+  ) {
+    const res = await axiosInstance.patch(
+      `/badges/admin/badges/${badgeId}/status`,
+      payload,
+      {
+        withCredentials: true,
+        headers: authHeaders(),
+      },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async updateBadgeEligibility(
+    badgeId: string,
+    payload: Record<string, unknown>,
+  ) {
+    const res = await axiosInstance.patch(
+      `/badges/admin/badges/${badgeId}/eligibility`,
+      payload,
+      {
+        withCredentials: true,
+        headers: authHeaders(),
+      },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async bulkBadgeAction(payload: {
+    badgeIds: string[];
+    action: "activate" | "disable" | "archive" | "restore";
+    reason: string;
+  }) {
+    const res = await axiosInstance.post("/badges/admin/badges/bulk", payload, {
+      withCredentials: true,
+      headers: authHeaders(),
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async deleteBadge(
+    badgeId: string,
+    payload: { confirmName: string; reason: string },
+  ) {
+    const res = await axiosInstance.delete(`/badges/admin/badges/${badgeId}`, {
+      data: payload,
+      withCredentials: true,
+      headers: authHeaders(),
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async searchBadgeUsers(q: string, limit = 15) {
+    const res = await axiosInstance.get("/badges/admin/users/search", {
+      params: { q, limit },
+      withCredentials: true,
+      headers: authHeaders(),
+    });
+    return unwrap<{ users: any[] }>(res);
+  },
+
+  async listBadgeAwards(
+    params?: Record<string, string | number | undefined>,
+    signal?: AbortSignal,
+  ) {
+    const res = await axiosInstance.get("/badges/admin/awards", {
+      params,
+      withCredentials: true,
+      headers: authHeaders(),
+      signal,
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async getUserBadgeProfile(userId: string) {
+    const res = await axiosInstance.get(`/badges/admin/users/${userId}/badges`, {
+      withCredentials: true,
+      headers: authHeaders(),
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
   async awardBadge(payload: {
     userId: string;
     badgeId?: string;
     badgeSlug?: string;
     reason?: string;
+    note?: string;
   }) {
     const res = await axiosInstance.post("/badges/admin/award", payload, {
       withCredentials: true,
@@ -582,9 +1300,45 @@ export const adminApi = {
     userId: string;
     badgeId?: string;
     badgeSlug?: string;
-    reason?: string;
+    reason: string;
+    note?: string;
   }) {
     const res = await axiosInstance.post("/badges/admin/revoke", payload, {
+      withCredentials: true,
+      headers: authHeaders(),
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async restoreBadgeAward(
+    userBadgeId: string,
+    payload: { reason: string; note?: string },
+  ) {
+    const res = await axiosInstance.post(
+      `/badges/admin/awards/${userBadgeId}/restore`,
+      payload,
+      {
+        withCredentials: true,
+        headers: authHeaders(),
+      },
+    );
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async getBadgeAutomation() {
+    const res = await axiosInstance.get("/badges/admin/automation", {
+      withCredentials: true,
+      headers: authHeaders(),
+    });
+    return unwrap<Record<string, any>>(res);
+  },
+
+  async updateBadgeAutomation(payload: {
+    globalEnabled?: boolean;
+    toggleRule?: { criteriaType: string; enabled: boolean };
+    reason: string;
+  }) {
+    const res = await axiosInstance.patch("/badges/admin/automation", payload, {
       withCredentials: true,
       headers: authHeaders(),
     });
