@@ -17,6 +17,8 @@ import {
 } from "lucide-react";
 import { useAuthStore } from "../../store/useAuthStore";
 import { useCall } from "../../context/CallContext";
+import { useCallingEnabled, guardCallingAction } from "../../hooks/useCallingEnabled";
+import CallFeatureIcon from "../Call/common/CallFeatureIcon.jsx";
 import { CALL_SPRING } from "../Call/common/callTokens";
 import { formatDuration } from "../Sidebar/sidebarUtils";
 
@@ -61,6 +63,13 @@ export const CallDetailsModal = ({
   onOpenChat,
 }) => {
   const { startCall, status: callStatus } = useCall();
+  const {
+    canInitiate: isCallingEnabled,
+    isDisabled: isCallingDisabled,
+    isLoading: isCallingLoading,
+    tooltip: callingTooltip,
+  } = useCallingEnabled();
+  const callDisabled = !isCallingEnabled || callStatus !== "idle";
   const onlineUsers = useAuthStore((s) => s.onlineUsers);
 
   if (!open || !call) return null;
@@ -160,8 +169,11 @@ export const CallDetailsModal = ({
               <>
                 <button
                   type="button"
-                  disabled={callStatus !== "idle"}
+                  disabled={callDisabled}
+                  aria-disabled={callDisabled ? "true" : undefined}
+                  title={callingTooltip || "Voice Call"}
                   onClick={() => {
+                    if (!guardCallingAction()) return;
                     onClose();
                     startCall(
                       {
@@ -172,16 +184,24 @@ export const CallDetailsModal = ({
                       "audio",
                     );
                   }}
-                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-primary/10 text-primary hover:bg-primary hover:text-white text-xs font-semibold shadow-xs transition-all active:scale-95 disabled:opacity-40"
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-primary/10 text-primary hover:bg-primary hover:text-white text-xs font-semibold shadow-xs transition-all active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-primary/10 disabled:hover:text-primary"
                 >
-                  <Phone className="size-3.5" />
+                  <CallFeatureIcon
+                    type="audio"
+                    disabled={isCallingDisabled}
+                    loading={isCallingLoading}
+                    className="size-3.5"
+                  />
                   <span>Voice Call</span>
                 </button>
 
                 <button
                   type="button"
-                  disabled={callStatus !== "idle"}
+                  disabled={callDisabled}
+                  aria-disabled={callDisabled ? "true" : undefined}
+                  title={callingTooltip || "Video Call"}
                   onClick={() => {
+                    if (!guardCallingAction()) return;
                     onClose();
                     startCall(
                       {
@@ -192,9 +212,14 @@ export const CallDetailsModal = ({
                       "video",
                     );
                   }}
-                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-success/15 text-success hover:bg-success hover:text-white text-xs font-semibold shadow-xs transition-all active:scale-95 disabled:opacity-40"
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-success/15 text-success hover:bg-success hover:text-white text-xs font-semibold shadow-xs transition-all active:scale-95 disabled:opacity-45 disabled:cursor-not-allowed disabled:hover:bg-success/15 disabled:hover:text-success"
                 >
-                  <Video className="size-3.5" />
+                  <CallFeatureIcon
+                    type="video"
+                    disabled={isCallingDisabled}
+                    loading={isCallingLoading}
+                    className="size-3.5"
+                  />
                   <span>Video Call</span>
                 </button>
               </>

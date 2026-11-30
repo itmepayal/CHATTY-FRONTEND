@@ -3,6 +3,8 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Phone, PhoneOff, Video } from "lucide-react";
 import { useGroupCallStore } from "../../../store/useGroupCallStore";
 import { useCall } from "../../../context/CallContext";
+import { useCallingEnabled } from "../../../hooks/useCallingEnabled";
+import CallFeatureIcon from "../../Call/common/CallFeatureIcon.jsx";
 
 import { CALL_SPRING } from "../../Call/common/callTokens";
 import CallAvatar from "../../Call/common/CallAvatar";
@@ -18,9 +20,18 @@ export default function IncomingGroupCall() {
   const dismiss = useGroupCallStore((s) => s.dismissIncoming);
 
   const { status: oneToOneStatus } = useCall();
+  const {
+    canInitiate: isCallingEnabled,
+    isDisabled: isCallingDisabled,
+    isLoading: isCallingLoading,
+    tooltip: callingTooltip,
+  } = useCallingEnabled();
 
   const visible =
-    Boolean(incoming) && status === "idle" && oneToOneStatus === "idle";
+    Boolean(incoming) &&
+    status === "idle" &&
+    oneToOneStatus === "idle" &&
+    !isCallingDisabled;
   const callId = incoming?.callId;
 
   // Ringtone playback
@@ -99,14 +110,20 @@ export default function IncomingGroupCall() {
             <button
               type="button"
               autoFocus
-              onClick={() => joinCall(incoming.groupId, incoming.groupName)}
-              className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-success px-4 py-2.5 text-xs font-semibold text-success-content shadow-lg shadow-success/20 transition-all hover:brightness-110 active:scale-95"
+              disabled={!isCallingEnabled}
+              aria-disabled={!isCallingEnabled ? "true" : undefined}
+              title={callingTooltip || "Join call"}
+              onClick={() =>
+                isCallingEnabled && joinCall(incoming.groupId, incoming.groupName)
+              }
+              className="flex-1 inline-flex items-center justify-center gap-2 rounded-2xl bg-success px-4 py-2.5 text-xs font-semibold text-success-content shadow-lg shadow-success/20 transition-all hover:brightness-110 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed"
             >
-              {isVideo ? (
-                <Video className="size-3.5" />
-              ) : (
-                <Phone className="size-3.5" />
-              )}
+              <CallFeatureIcon
+                type={isVideo ? "video" : "audio"}
+                disabled={isCallingDisabled}
+                loading={isCallingLoading}
+                className="size-3.5"
+              />
               <span>Join Call</span>
             </button>
           </div>

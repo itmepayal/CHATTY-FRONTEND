@@ -11,17 +11,19 @@ import {
   LazyMotion,
   MotionConfig,
   AnimatePresence,
-  m,
   useScroll,
   useMotionValueEvent,
 } from "framer-motion";
 import { ArrowUp } from "lucide-react";
 
 import { useAuthStore } from "../store/useAuthStore";
+import { axiosInstance } from "../lib/axios";
+import { SUPPORT_EMAIL } from "../components/landing/landingData";
 
 import { NAV_LINKS, GRADIENT } from "../components/landing/landingData";
 import { LandingNavbar } from "../components/landing/LandingNavbar";
 import { HeroSection } from "../components/landing/HeroSection";
+import { TechStackSection } from "../components/landing/TechStackSection";
 
 const loadMotionFeatures = () =>
   import("../lib/motionFeatures").then((mod) => mod.default);
@@ -275,9 +277,24 @@ const NavbarContainer = memo(({ isLoggedIn, isCheckingAuth }) => {
 NavbarContainer.displayName = "NavbarContainer";
 
 export default function LandingPage() {
+  const [landingContent, setLandingContent] = useState(null);
   const authUser = useAuthStore((s) => s.authUser);
   const isCheckingAuth = useAuthStore((s) => s.isCheckingAuth);
   const isLoggedIn = Boolean(authUser);
+
+  useEffect(() => {
+    let active = true;
+    axiosInstance
+      .get("/landing/public", { timeout: 5000 })
+      .then((response) => {
+        const data = response?.data?.data ?? response?.data;
+        if (active && data && typeof data === "object") setLandingContent(data);
+      })
+      .catch(() => {}); // The static, shipped landing content remains available offline.
+    return () => {
+      active = false;
+    };
+  }, []);
 
   useEffect(() => {
     if (navigator.connection?.saveData) return;
@@ -301,6 +318,114 @@ export default function LandingPage() {
               scrollTo={scrollToSection}
               isLoggedIn={isLoggedIn}
               isCheckingAuth={isCheckingAuth}
+              landingContent={landingContent}
+            />
+
+            {landingContent && (
+              <section
+                id="about-chatty"
+                className="mx-auto max-w-7xl px-4 py-16 sm:px-6 lg:py-24"
+              >
+                <div className="mx-auto max-w-3xl text-center">
+                  <p className="text-sm font-bold uppercase tracking-widest text-primary">
+                    About {landingContent.information?.name || "Chatty"}
+                  </p>
+                  <h2 className="mt-3 text-3xl font-extrabold tracking-tight sm:text-4xl">
+                    {landingContent.information?.tagline}
+                  </h2>
+                  <p className="mt-5 text-base-content/70">
+                    {landingContent.about?.description}
+                  </p>
+                </div>
+                <div className="mt-10 grid gap-5 md:grid-cols-3">
+                  {[
+                    ["Our mission", landingContent.about?.mission],
+                    ["Our vision", landingContent.about?.vision],
+                    ["Our story", landingContent.about?.story],
+                  ]
+                    .filter(([, value]) => value)
+                    .map(([title, value]) => (
+                      <article
+                        key={title}
+                        className="rounded-2xl border border-base-300 bg-base-100/80 p-6 shadow-sm"
+                      >
+                        <h3 className="text-lg font-bold">{title}</h3>
+                        <p className="mt-3 leading-relaxed text-base-content/70">
+                          {value}
+                        </p>
+                      </article>
+                    ))}
+                </div>
+                {(landingContent.about?.highlights || []).length > 0 && (
+                  <ul className="mx-auto mt-8 flex max-w-4xl flex-wrap justify-center gap-3">
+                    {landingContent.about.highlights.map((item, index) => (
+                      <li
+                        key={`${item}-${index}`}
+                        className="rounded-full border border-primary/20 bg-primary/5 px-4 py-2 text-sm"
+                      >
+                        {item}
+                      </li>
+                    ))}
+                  </ul>
+                )}
+                <div className="mt-12 grid gap-4 sm:grid-cols-2 lg:grid-cols-3">
+                  {(landingContent.features || [])
+                    .filter((feature) => feature.enabled !== false)
+                    .sort((a, b) => (a.order ?? 0) - (b.order ?? 0))
+                    .map((feature) => (
+                      <article
+                        key={feature.id}
+                        className="overflow-hidden rounded-2xl border border-base-300 bg-base-100 shadow-sm"
+                      >
+                        {feature.imageUrl && (
+                          <img
+                            src={feature.imageUrl}
+                            alt=""
+                            loading="lazy"
+                            className="h-40 w-full object-cover"
+                          />
+                        )}
+                        <div className="p-5">
+                          <p className="text-xs font-bold uppercase tracking-wider text-primary">
+                            {feature.category}
+                          </p>
+                          <h3 className="mt-2 text-lg font-bold">
+                            {feature.title}
+                          </h3>
+                          <p className="mt-2 text-sm leading-relaxed text-base-content/70">
+                            {feature.description}
+                          </p>
+                        </div>
+                      </article>
+                    ))}
+                </div>
+                {landingContent.faq?.length > 0 && (
+                  <div className="mx-auto mt-16 max-w-3xl">
+                    <h2 className="text-center text-2xl font-extrabold sm:text-3xl">
+                      Frequently asked questions
+                    </h2>
+                    <div className="mt-6 space-y-3">
+                      {landingContent.faq.map((item, index) => (
+                        <details
+                          key={`${item.question}-${index}`}
+                          className="rounded-xl border border-base-300 bg-base-100 p-4"
+                        >
+                          <summary className="cursor-pointer font-semibold">
+                            {item.question}
+                          </summary>
+                          <p className="mt-3 leading-relaxed text-base-content/70">
+                            {item.answer}
+                          </p>
+                        </details>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </section>
+            )}
+
+            <TechStackSection
+              email={landingContent?.information?.email || SUPPORT_EMAIL}
             />
 
             <LazyOnView id="features" minHeight={720}>

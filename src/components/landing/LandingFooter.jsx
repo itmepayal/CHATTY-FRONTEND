@@ -18,9 +18,52 @@ import {
   AUTHOR_URL,
 } from "./landingData";
 import { LogoBox } from "./LandingPrimitives";
+import { RegistrationLink } from "../common/RegistrationLink";
+import { useRegistrationAllowed } from "../../hooks/useRegistrationAllowed";
 
 const FOCUS =
   "focus:outline-none focus-visible:ring-2 focus-visible:ring-primary/60";
+
+const FooterAccountCta = () => (
+  <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row">
+    <RegistrationLink
+      to="/register"
+      className={`${GRADIENT} group inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-6 py-3 text-sm font-semibold shadow-lg shadow-primary/30 transition-all hover:-translate-y-0.5 hover:brightness-110 active:translate-y-0 ${FOCUS}`}
+    >
+      <MessageCircle className="size-4" />
+      Sign up free
+    </RegistrationLink>
+    <Link
+      to="/login"
+      className={`inline-flex min-h-11 items-center justify-center rounded-xl border border-base-300 bg-base-100 px-6 py-3 text-sm font-semibold transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:text-primary active:translate-y-0 ${FOCUS}`}
+    >
+      Log in
+    </Link>
+  </div>
+);
+
+const FooterAccountLinks = () => {
+  const { allowed } = useRegistrationAllowed();
+  return (
+    <ul className="space-y-1.5 sm:space-y-2">
+      <li>
+        <FooterLinkRoute to="/login">Log in</FooterLinkRoute>
+      </li>
+      {allowed && (
+        <li>
+          <RegistrationLink as={FooterLinkRoute} to="/register">
+            Sign up
+          </RegistrationLink>
+        </li>
+      )}
+      <li>
+        <FooterLinkRoute to="/forgot-password">
+          Forgot password
+        </FooterLinkRoute>
+      </li>
+    </ul>
+  );
+};
 
 const LINK_BASE =
   "relative inline-flex items-center gap-1 rounded-sm py-1 text-sm text-base-content/60 transition-colors hover:text-primary focus-visible:text-primary";
@@ -122,21 +165,7 @@ export const LandingFooter = ({ scrollTo }) => {
                 and Chatty AI into one place.
               </p>
             </div>
-            <div className="flex w-full flex-col gap-3 sm:w-auto sm:flex-row">
-              <Link
-                to="/register"
-                className={`${GRADIENT} group inline-flex min-h-11 items-center justify-center gap-2 rounded-xl px-6 py-3 text-sm font-semibold shadow-lg shadow-primary/30 transition-all hover:-translate-y-0.5 hover:brightness-110 active:translate-y-0 ${FOCUS}`}
-              >
-                <MessageCircle className="size-4" />
-                Sign up free
-              </Link>
-              <Link
-                to="/login"
-                className={`inline-flex min-h-11 items-center justify-center rounded-xl border border-base-300 bg-base-100 px-6 py-3 text-sm font-semibold transition-all hover:-translate-y-0.5 hover:border-primary/40 hover:text-primary active:translate-y-0 ${FOCUS}`}
-              >
-                Log in
-              </Link>
-            </div>
+            <FooterAccountCta />
           </div>
         </motion.div>
 
@@ -204,19 +233,7 @@ export const LandingFooter = ({ scrollTo }) => {
 
             <nav aria-label="Account">
               <FooterHeading>Account</FooterHeading>
-              <ul className="space-y-1.5 sm:space-y-2">
-                <li>
-                  <FooterLinkRoute to="/login">Log in</FooterLinkRoute>
-                </li>
-                <li>
-                  <FooterLinkRoute to="/register">Sign up</FooterLinkRoute>
-                </li>
-                <li>
-                  <FooterLinkRoute to="/forgot-password">
-                    Forgot password
-                  </FooterLinkRoute>
-                </li>
-              </ul>
+              <FooterAccountLinks />
             </nav>
 
             <nav aria-label="Support" className="col-span-2 sm:col-span-1">

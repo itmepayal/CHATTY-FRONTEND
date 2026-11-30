@@ -1,5 +1,6 @@
 import React from "react";
-import { getBadgeArtwork } from "./badgeArtworkRegistry.jsx";
+import { getBadgeArtwork, BADGE_ARTWORK_REGISTRY } from "./badgeArtworkRegistry.jsx";
+import BadgeIcon from "./BadgeIcon.jsx";
 
 /**
  * IllustratedBadge Component
@@ -26,6 +27,12 @@ export default function IllustratedBadge({
 }) {
   const actualSlug = badge?.slug || slug || "first_message";
   const artwork = getBadgeArtwork(actualSlug);
+  const hasDedicatedArtwork = Boolean(
+    BADGE_ARTWORK_REGISTRY[String(actualSlug).toLowerCase()] ||
+      String(actualSlug).toLowerCase() === "storyteller",
+  );
+  const customImageUrl = badge?.imageUrl || "";
+  const customIcon = !hasDedicatedArtwork && badge?.icon ? badge.icon : null;
 
   // Determine rarity from badge, prop, or artwork default
   const actualRarity = (badge?.rarity || rarity || "common").toLowerCase();
@@ -87,6 +94,29 @@ export default function IllustratedBadge({
           : `drop-shadow(0 6px 14px ${colors.glow})`,
       }}
     >
+      {customImageUrl ? (
+        <div
+          className="w-full h-full rounded-2xl overflow-hidden border-2 flex items-center justify-center bg-base-200"
+          style={{ borderColor: badge?.color || colors.outer[0] }}
+        >
+          <img
+            src={customImageUrl}
+            alt={badge?.name || "Badge artwork"}
+            className="w-full h-full object-contain p-1"
+          />
+        </div>
+      ) : customIcon ? (
+        <div
+          className="w-full h-full rounded-2xl border-2 flex items-center justify-center shadow-inner"
+          style={{
+            borderColor: badge?.color || colors.outer[0],
+            background: `radial-gradient(circle at 30% 30%, ${badge?.color || colors.outer[0]}33, #0f172a 85%)`,
+            color: badge?.color || colors.accent,
+          }}
+        >
+          <BadgeIcon icon={customIcon} size={Math.round(currentSize.px * 0.48)} />
+        </div>
+      ) : (
       <svg
         viewBox="0 0 100 100"
         fill="none"
@@ -255,6 +285,7 @@ export default function IllustratedBadge({
           </g>
         )}
       </svg>
+      )}
 
       {/* Featured Star Floating Pill */}
       {isFeatured && (

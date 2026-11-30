@@ -3,6 +3,8 @@ import { AnimatePresence, motion } from "framer-motion";
 import { Phone, Users, Video } from "lucide-react";
 import { useGroupCallStore } from "../../store/useGroupCallStore";
 import { useCall } from "../../context/CallContext";
+import { useCallingEnabled } from "../../hooks/useCallingEnabled";
+import CallFeatureIcon from "../Call/common/CallFeatureIcon.jsx";
 
 const POLL_MS = 10_000;
 
@@ -12,7 +14,14 @@ export default function GroupCallBanner({ group }) {
   const fetchStatus = useGroupCallStore((s) => s.fetchStatus);
   const joinCall = useGroupCallStore((s) => s.joinCall);
   const { status: oneToOneStatus } = useCall();
+  const {
+    canInitiate: isCallingEnabled,
+    isDisabled: isCallingDisabled,
+    isLoading: isCallingLoading,
+    tooltip: callingTooltip,
+  } = useCallingEnabled();
   const busy = oneToOneStatus !== "idle";
+  const joinDisabled = busy || !isCallingEnabled;
 
   useEffect(() => {
     const tick = () => {
@@ -67,12 +76,24 @@ export default function GroupCallBanner({ group }) {
             {!active.joined && (
               <button
                 type="button"
-                className="btn btn-success btn-sm shrink-0 rounded-full font-semibold shadow-sm hover:brightness-105 active:scale-95"
-                disabled={busy}
-                title={busy ? "Finish your current call first" : undefined}
-                onClick={() => joinCall(group.id, group.name)}
+                className="btn btn-success btn-sm shrink-0 rounded-full font-semibold shadow-sm hover:brightness-105 active:scale-95 disabled:opacity-50 disabled:cursor-not-allowed gap-1.5"
+                disabled={joinDisabled}
+                aria-disabled={joinDisabled ? "true" : undefined}
+                title={
+                  callingTooltip ||
+                  (busy ? "Finish your current call first" : undefined)
+                }
+                onClick={() => !joinDisabled && joinCall(group.id, group.name)}
               >
-                Join
+                {isCallingDisabled && (
+                  <CallFeatureIcon
+                    type={isVideo ? "video" : "audio"}
+                    disabled={isCallingDisabled}
+                    loading={isCallingLoading}
+                    className="size-3.5"
+                  />
+                )}
+                <span>Join</span>
               </button>
             )}
           </div>

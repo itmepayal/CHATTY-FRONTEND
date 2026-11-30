@@ -2,6 +2,48 @@ import { create } from "zustand";
 import { axiosInstance } from "../lib/axios.js";
 import { customToast as toast } from "../components/toast/customToastService.js";
 
+const pendingViewRequests = new Set();
+
+const patchFeedStories = (feed = [], storyId, updater) =>
+  feed.map((group) => {
+    if (!Array.isArray(group.stories)) return group;
+    let changed = false;
+    let hasUnseen = false;
+    const updatedStories = group.stories.map((s) => {
+      let nextStory = s;
+      if (s._id === storyId) {
+        nextStory = updater(s);
+        changed = true;
+      }
+      if (!nextStory.hasViewed && !group.isSelf) {
+        hasUnseen = true;
+      }
+      return nextStory;
+    });
+    return changed ? { ...group, stories: updatedStories, hasUnseen } : group;
+  });
+
+const syncMyStoriesIntoFeed = (feed = [], myStories = []) => {
+  if (!Array.isArray(myStories) || myStories.length === 0) return feed;
+  const byId = new Map(myStories.map((s) => [String(s._id), s]));
+  return feed.map((group) => {
+    if (!group.isSelf || !Array.isArray(group.stories)) return group;
+    return {
+      ...group,
+      stories: group.stories.map((s) => {
+        const fresh = byId.get(String(s._id));
+        if (!fresh) return s;
+        return {
+          ...s,
+          viewCount: fresh.viewCount ?? s.viewCount ?? 0,
+          uniqueViewers: fresh.uniqueViewers ?? fresh.viewCount ?? s.uniqueViewers ?? 0,
+          reactionCounts: fresh.reactionCounts ?? s.reactionCounts,
+        };
+      }),
+    };
+  });
+};
+
 export const useStoryStore = create((set, get) => ({
   feed: [],
   myStories: [],
@@ -14,7 +56,9 @@ export const useStoryStore = create((set, get) => ({
   isViewersModalOpen: false,
   storyForViewers: null,
   viewersList: [],
+  viewersTotalCount: 0,
   viewersLoading: false,
+  viewersError: null,
   viewersPage: 1,
   hasMoreViewers: false,
   isLoading: false,
@@ -27,7 +71,12 @@ export const useStoryStore = create((set, get) => ({
     set({ isMyStoriesOpen: open });
     if (open) get().fetchMyStories();
   },
-  setViewersModalOpen: (open) => set({ isViewersModalOpen: open }),
+  setViewersModalOpen: (open) =>
+    set((state) => ({
+      isViewersModalOpen: open,
+      ...(open ? {} : { viewersError: null }),
+      ...(open ? { storyForViewers: state.storyForViewers } : {}),
+    })),
   setPaused: (paused) => set({ isPaused: paused }),
 
   // Fetch the active stories feed
@@ -36,7 +85,9 @@ export const useStoryStore = create((set, get) => ({
     try {
       const res = await axiosInstance.get("/stories/feed");
       if (res.data?.data) {
-        set({ feed: res.data.data });
+        set((state) => ({
+          feed: syncMyStoriesIntoFeed(res.data.data, state.myStories),
+        }));
       }
     } catch (err) {
       console.error("[storyStore] fetchFeed error:", err?.response?.data || err);
@@ -51,7 +102,15 @@ export const useStoryStore = create((set, get) => ({
     try {
       const res = await axiosInstance.get("/stories/my");
       if (res.data?.data) {
-        set({ myStories: res.data.data });
+        const myStories = res.data.data;
+        set((state) => ({
+          myStories,
+          feed: syncMyStoriesIntoFeed(state.feed, myStories),
+          storyForViewers: state.storyForViewers
+            ? myStories.find((s) => s._id === state.storyForViewers._id) ||
+              state.storyForViewers
+            : null,
+        }));
       }
     } catch (err) {
       console.error("[storyStore] fetchMyStories error:", err?.response?.data || err);
@@ -65,7 +124,6 @@ export const useStoryStore = create((set, get) => ({
     const { feed } = get();
     if (!feed || !feed.length) return;
 
-    // Bounds check userIndex
     let validUserIdx = userIndex;
     if (validUserIdx < 0 || validUserIdx >= feed.length) {
       validUserIdx = 0;
@@ -83,7 +141,6 @@ export const useStoryStore = create((set, get) => ({
       targetStoryIndex = 0;
     }
 
-    // If opening a contact's story, start at the first unviewed story if not explicitly jumping to an index
     if (storyIndex === 0 && targetGroup.stories.length > 1 && !targetGroup.isSelf) {
       const firstUnviewed = targetGroup.stories.findIndex((s) => !s.hasViewed);
       if (firstUnviewed > 0) {
@@ -98,7 +155,6 @@ export const useStoryStore = create((set, get) => ({
       isPaused: false,
     });
 
-    // Automatically record view for the currently displayed story
     const currentStory = targetGroup.stories?.[targetStoryIndex];
     if (currentStory && !currentStory.hasViewed && !targetGroup.isSelf) {
       get().recordView(currentStory._id);
@@ -108,23 +164,26 @@ export const useStoryStore = create((set, get) => ({
   // Open viewer directly for a specific story of the logged-in user
   openMyStoryViewer: (storyId) => {
     const { feed, myStories } = get();
-    let updatedFeed = feed;
-    let myIndex = feed.findIndex((g) => g.isSelf);
+    let updatedFeed = syncMyStoriesIntoFeed(feed, myStories);
+    let myIndex = updatedFeed.findIndex((g) => g.isSelf);
     if (myIndex === -1 && myStories && myStories.length > 0) {
-      // Synthesize self group if not present in feed
       const selfGroup = {
         user: myStories[0]?.user || { fullName: "My Story" },
         stories: myStories,
         isSelf: true,
         hasUnseen: false,
       };
-      updatedFeed = [selfGroup, ...feed];
-      set({ feed: updatedFeed });
+      updatedFeed = [selfGroup, ...updatedFeed];
       myIndex = 0;
+    }
+    if (updatedFeed !== feed) {
+      set({ feed: updatedFeed });
     }
     if (myIndex >= 0 && updatedFeed[myIndex]?.stories) {
       const storyIdx = updatedFeed[myIndex].stories.findIndex((s) => s._id === storyId);
       get().openViewer(myIndex, Math.max(0, storyIdx));
+      // Background refresh ensures freshest owner counts
+      get().fetchMyStories();
     }
   },
 
@@ -134,6 +193,7 @@ export const useStoryStore = create((set, get) => ({
       isPaused: false,
       isViewersModalOpen: false,
       storyForViewers: null,
+      viewersError: null,
     });
   },
 
@@ -148,7 +208,10 @@ export const useStoryStore = create((set, get) => ({
     const currentUserGroup = feed[activeUserIndex];
     if (!currentUserGroup || !currentUserGroup.stories || currentUserGroup.stories.length === 0) {
       let nextUserIdx = activeUserIndex + 1;
-      while (nextUserIdx < feed.length && (!feed[nextUserIdx]?.stories || feed[nextUserIdx].stories.length === 0)) {
+      while (
+        nextUserIdx < feed.length &&
+        (!feed[nextUserIdx]?.stories || feed[nextUserIdx].stories.length === 0)
+      ) {
         nextUserIdx++;
       }
       if (nextUserIdx < feed.length) {
@@ -165,7 +228,6 @@ export const useStoryStore = create((set, get) => ({
     }
 
     if (activeStoryIndex < currentUserGroup.stories.length - 1) {
-      // Advance within the same user's stories
       const nextStoryIdx = activeStoryIndex + 1;
       set({ activeStoryIndex: nextStoryIdx, isPaused: false });
       const nextStory = currentUserGroup.stories[nextStoryIdx];
@@ -173,9 +235,11 @@ export const useStoryStore = create((set, get) => ({
         get().recordView(nextStory._id);
       }
     } else {
-      // Reached the end of current user's stories: find next non-empty user group
       let nextUserIdx = activeUserIndex + 1;
-      while (nextUserIdx < feed.length && (!feed[nextUserIdx]?.stories || feed[nextUserIdx].stories.length === 0)) {
+      while (
+        nextUserIdx < feed.length &&
+        (!feed[nextUserIdx]?.stories || feed[nextUserIdx].stories.length === 0)
+      ) {
         nextUserIdx++;
       }
       if (nextUserIdx < feed.length) {
@@ -190,7 +254,6 @@ export const useStoryStore = create((set, get) => ({
           get().recordView(firstStory._id);
         }
       } else {
-        // Reached the end of all stories in feed
         get().closeViewer();
       }
     }
@@ -205,7 +268,10 @@ export const useStoryStore = create((set, get) => ({
       set({ activeStoryIndex: activeStoryIndex - 1, isPaused: false });
     } else if (activeUserIndex > 0) {
       let prevUserIdx = activeUserIndex - 1;
-      while (prevUserIdx >= 0 && (!feed[prevUserIdx]?.stories || feed[prevUserIdx].stories.length === 0)) {
+      while (
+        prevUserIdx >= 0 &&
+        (!feed[prevUserIdx]?.stories || feed[prevUserIdx].stories.length === 0)
+      ) {
         prevUserIdx--;
       }
       if (prevUserIdx >= 0) {
@@ -224,28 +290,29 @@ export const useStoryStore = create((set, get) => ({
     }
   },
 
-  // Record a view
+  // Record a view using server-authoritative count with in-flight deduplication
   recordView: async (storyId) => {
-    if (!storyId) return;
+    if (!storyId || pendingViewRequests.has(storyId)) return;
+    pendingViewRequests.add(storyId);
     try {
-      await axiosInstance.post(`/stories/${storyId}/view`);
-      // Update local state to marked as viewed
-      set((state) => {
-        const newFeed = state.feed.map((group) => {
-          let hasUnseen = false;
-          const updatedStories = group.stories.map((s) => {
-            if (s._id === storyId) {
-              return { ...s, hasViewed: true, viewCount: (s.viewCount || 0) + 1 };
-            }
-            if (!s.hasViewed && !group.isSelf) hasUnseen = true;
-            return s;
-          });
-          return { ...group, stories: updatedStories, hasUnseen };
-        });
-        return { feed: newFeed };
-      });
+      const res = await axiosInstance.post(`/stories/${storyId}/view`);
+      const serverData = res?.data?.data || {};
+      const serverViewCount =
+        typeof serverData.viewCount === "number" ? serverData.viewCount : undefined;
+
+      set((state) => ({
+        feed: patchFeedStories(state.feed, storyId, (s) => ({
+          ...s,
+          hasViewed: true,
+          ...(typeof serverViewCount === "number" && s.viewCount !== undefined
+            ? { viewCount: serverViewCount, uniqueViewers: serverViewCount }
+            : {}),
+        })),
+      }));
     } catch {
       // Fail silently for view tracking
+    } finally {
+      pendingViewRequests.delete(storyId);
     }
   },
 
@@ -305,9 +372,7 @@ export const useStoryStore = create((set, get) => ({
     try {
       await axiosInstance.delete(`/stories/${storyId}`);
       toast.success("Story deleted.");
-      // Refresh both feed and my stories
       await Promise.all([get().fetchFeed(), get().fetchMyStories()]);
-      // Check if current viewer is open
       const { isViewerOpen, feed, activeUserIndex, activeStoryIndex } = get();
       if (isViewerOpen) {
         if (!feed || feed.length === 0) {
@@ -316,22 +381,29 @@ export const useStoryStore = create((set, get) => ({
         }
         const group = feed[activeUserIndex];
         if (!group || !group.stories || group.stories.length === 0) {
-          // If this user has no more stories, search for next non-empty user group
           let nextUserIdx = activeUserIndex;
-          while (nextUserIdx < feed.length && (!feed[nextUserIdx]?.stories || feed[nextUserIdx].stories.length === 0)) {
+          while (
+            nextUserIdx < feed.length &&
+            (!feed[nextUserIdx]?.stories || feed[nextUserIdx].stories.length === 0)
+          ) {
             nextUserIdx++;
           }
           if (nextUserIdx < feed.length) {
             set({ activeUserIndex: nextUserIdx, activeStoryIndex: 0 });
           } else {
-            // Check if there is an earlier group
             let prevUserIdx = activeUserIndex - 1;
-            while (prevUserIdx >= 0 && (!feed[prevUserIdx]?.stories || feed[prevUserIdx].stories.length === 0)) {
+            while (
+              prevUserIdx >= 0 &&
+              (!feed[prevUserIdx]?.stories || feed[prevUserIdx].stories.length === 0)
+            ) {
               prevUserIdx--;
             }
             if (prevUserIdx >= 0) {
               const prevGroup = feed[prevUserIdx];
-              set({ activeUserIndex: prevUserIdx, activeStoryIndex: Math.max(0, prevGroup.stories.length - 1) });
+              set({
+                activeUserIndex: prevUserIdx,
+                activeStoryIndex: Math.max(0, prevGroup.stories.length - 1),
+              });
             } else {
               get().closeViewer();
             }
@@ -346,27 +418,77 @@ export const useStoryStore = create((set, get) => ({
     }
   },
 
-  // Fetch viewers for a story (owner only)
+  // Fetch viewers for a story (owner only) and synchronize server count everywhere
   fetchStoryViewers: async (story, page = 1) => {
     if (!story || !story._id) return;
     set({
       storyForViewers: story,
       isViewersModalOpen: true,
       viewersLoading: true,
+      viewersError: null,
       viewersPage: page,
-      ...(page === 1 ? { viewersList: [] } : {}),
+      ...(page === 1
+        ? {
+            viewersList: [],
+            viewersTotalCount: story.viewCount ?? story.uniqueViewers ?? 0,
+          }
+        : {}),
     });
     try {
       const res = await axiosInstance.get(`/stories/${story._id}/viewers?page=${page}&limit=50`);
-      if (res.data?.data) {
-        const newViewers = res.data.data.viewers || [];
-        set((state) => ({
-          viewersList: page === 1 ? newViewers : [...state.viewersList, ...newViewers],
-          hasMoreViewers: Boolean(res.data.data.hasMore),
-        }));
+      const payload = res.data?.data;
+      if (payload) {
+        const newViewers = payload.viewers || [];
+        const authoritativeTotal =
+          typeof payload.totalViews === "number"
+            ? payload.totalViews
+            : typeof payload.uniqueViewers === "number"
+              ? payload.uniqueViewers
+              : newViewers.length;
+
+        set((state) => {
+          const mergedViewers =
+            page === 1
+              ? newViewers
+              : [
+                  ...state.viewersList,
+                  ...newViewers.filter(
+                    (nv) =>
+                      !state.viewersList.some(
+                        (existing) => existing.user?._id === nv.user?._id
+                      )
+                  ),
+                ];
+
+          return {
+            viewersList: mergedViewers,
+            viewersTotalCount: authoritativeTotal,
+            hasMoreViewers: Boolean(payload.hasMore),
+            storyForViewers:
+              state.storyForViewers?._id === story._id
+                ? {
+                    ...state.storyForViewers,
+                    viewCount: authoritativeTotal,
+                    uniqueViewers: authoritativeTotal,
+                  }
+                : state.storyForViewers,
+            myStories: state.myStories.map((s) =>
+              s._id === story._id
+                ? { ...s, viewCount: authoritativeTotal, uniqueViewers: authoritativeTotal }
+                : s
+            ),
+            feed: patchFeedStories(state.feed, story._id, (s) => ({
+              ...s,
+              viewCount: authoritativeTotal,
+              uniqueViewers: authoritativeTotal,
+            })),
+          };
+        });
       }
     } catch (err) {
-      toast.error(err?.response?.data?.message || "Failed to load viewers.");
+      const msg = err?.response?.data?.message || "Failed to load viewers.";
+      set({ viewersError: msg });
+      toast.error(msg);
     } finally {
       set({ viewersLoading: false });
     }
@@ -380,9 +502,9 @@ export const useStoryStore = create((set, get) => ({
 
   // Real-time socket event subscription
   subscribeToSocketEvents: (socket) => {
-    if (!socket) return;
+    if (!socket) return () => {};
 
-    const handleNewStory = (_story) => {
+    const handleNewStory = () => {
       get().fetchFeed();
       get().fetchMyStories();
     };
@@ -417,75 +539,151 @@ export const useStoryStore = create((set, get) => ({
           }
         }
 
+        const closingDeletedViewersModal = state.storyForViewers?._id === storyId;
+
         return {
           feed: newFeed,
           myStories: newMyStories,
           activeUserIndex: nextActiveUser,
           activeStoryIndex: nextActiveStory,
           isViewerOpen: nextIsOpen,
+          ...(closingDeletedViewersModal
+            ? {
+                isViewersModalOpen: false,
+                storyForViewers: null,
+                viewersList: [],
+                viewersTotalCount: 0,
+              }
+            : {}),
         };
       });
     };
 
-    const handleStoryViewed = ({ storyId, viewer, viewedAt, viewCount }) => {
+    const handleStoryViewed = ({ storyId, viewer, viewedAt, viewCount, uniqueViewers }) => {
       set((state) => {
-        // Update myStories counts in real-time
-        const updatedMyStories = state.myStories.map((s) =>
-          s._id === storyId ? { ...s, viewCount: viewCount || s.viewCount + 1 } : s
-        );
+        const resolveNextCount = (currentCount = 0) => {
+          if (typeof uniqueViewers === "number") return uniqueViewers;
+          if (typeof viewCount === "number") return viewCount;
+          return (Number(currentCount) || 0) + 1;
+        };
 
-        // If viewers modal is currently open for this story, append viewer
-        if (state.storyForViewers?._id === storyId && viewer) {
-          const alreadyInList = state.viewersList.some(
-            (v) => v.user?._id === viewer._id
-          );
-          if (!alreadyInList) {
-            return {
-              myStories: updatedMyStories,
-              viewersList: [{ user: viewer, viewedAt, reaction: null }, ...state.viewersList],
-            };
+        const updatedMyStories = state.myStories.map((s) => {
+          if (s._id !== storyId) return s;
+          const nextCount = resolveNextCount(s.viewCount);
+          return { ...s, viewCount: nextCount, uniqueViewers: nextCount };
+        });
+
+        const updatedFeed = patchFeedStories(state.feed, storyId, (s) => {
+          const nextCount = resolveNextCount(s.viewCount);
+          return { ...s, viewCount: nextCount, uniqueViewers: nextCount };
+        });
+
+        const isViewingSameStory = state.storyForViewers?._id === storyId;
+        let nextViewersList = state.viewersList;
+        let nextTotalCount = state.viewersTotalCount;
+        let nextStoryForViewers = state.storyForViewers;
+
+        if (isViewingSameStory) {
+          nextTotalCount = resolveNextCount(state.viewersTotalCount);
+          nextStoryForViewers = {
+            ...state.storyForViewers,
+            viewCount: nextTotalCount,
+            uniqueViewers: nextTotalCount,
+          };
+          if (viewer) {
+            const alreadyInList = state.viewersList.some(
+              (v) => v.user?._id === viewer._id
+            );
+            if (!alreadyInList) {
+              nextViewersList = [{ user: viewer, viewedAt, reaction: null }, ...state.viewersList];
+            }
           }
         }
-        return { myStories: updatedMyStories };
+
+        return {
+          myStories: updatedMyStories,
+          feed: updatedFeed,
+          viewersList: nextViewersList,
+          viewersTotalCount: nextTotalCount,
+          storyForViewers: nextStoryForViewers,
+        };
       });
     };
 
-    const handleStoryReaction = ({ storyId, viewer, emoji, reactedAt }) => {
+    const handleStoryReaction = ({ storyId, viewer, emoji, reactedAt, viewCount }) => {
       set((state) => {
-        // Update reaction breakdown in myStories
+        const updateReactionCounts = (prevCounts = {}) => {
+          const counts = { ...prevCounts };
+          counts[emoji] = (counts[emoji] || 0) + 1;
+          return counts;
+        };
+
         const updatedMyStories = state.myStories.map((s) => {
-          if (s._id === storyId) {
-            const counts = { ...(s.reactionCounts || {}) };
-            counts[emoji] = (counts[emoji] || 0) + 1;
-            return { ...s, reactionCounts: counts };
-          }
-          return s;
+          if (s._id !== storyId) return s;
+          const nextCount = typeof viewCount === "number" ? viewCount : s.viewCount;
+          return {
+            ...s,
+            viewCount: nextCount,
+            uniqueViewers: nextCount,
+            reactionCounts: updateReactionCounts(s.reactionCounts),
+          };
         });
 
-        // Update viewers modal list if open
+        const updatedFeed = patchFeedStories(state.feed, storyId, (s) => ({
+          ...s,
+          viewCount: typeof viewCount === "number" ? viewCount : s.viewCount,
+          uniqueViewers: typeof viewCount === "number" ? viewCount : s.uniqueViewers,
+          reactionCounts: updateReactionCounts(s.reactionCounts),
+        }));
+
         if (state.storyForViewers?._id === storyId && viewer) {
-          const updated = state.viewersList.map((v) => {
-            if (v.user?._id === viewer._id) {
-              return { ...v, reaction: emoji, reactedAt };
-            }
-            return v;
-          });
-          return { myStories: updatedMyStories, viewersList: updated };
+          const exists = state.viewersList.some((v) => v.user?._id === viewer._id);
+          const updatedList = exists
+            ? state.viewersList.map((v) =>
+                v.user?._id === viewer._id ? { ...v, reaction: emoji, reactedAt } : v
+              )
+            : [{ user: viewer, viewedAt: reactedAt, reaction: emoji, reactedAt }, ...state.viewersList];
+
+          const nextTotal =
+            typeof viewCount === "number"
+              ? viewCount
+              : exists
+                ? state.viewersTotalCount
+                : state.viewersTotalCount + 1;
+
+          return {
+            myStories: updatedMyStories,
+            feed: updatedFeed,
+            viewersList: updatedList,
+            viewersTotalCount: nextTotal,
+          };
         }
-        return { myStories: updatedMyStories };
+
+        return { myStories: updatedMyStories, feed: updatedFeed };
       });
+    };
+
+    const handleReconnect = () => {
+      get().fetchFeed();
+      get().fetchMyStories();
+      const { isViewersModalOpen, storyForViewers } = get();
+      if (isViewersModalOpen && storyForViewers?._id) {
+        get().fetchStoryViewers(storyForViewers, 1);
+      }
     };
 
     socket.on("story:new", handleNewStory);
     socket.on("story:deleted", handleStoryDeleted);
     socket.on("story:viewed", handleStoryViewed);
     socket.on("story:reaction", handleStoryReaction);
+    socket.on("connect", handleReconnect);
 
     return () => {
       socket.off("story:new", handleNewStory);
       socket.off("story:deleted", handleStoryDeleted);
       socket.off("story:viewed", handleStoryViewed);
       socket.off("story:reaction", handleStoryReaction);
+      socket.off("connect", handleReconnect);
     };
   },
 }));

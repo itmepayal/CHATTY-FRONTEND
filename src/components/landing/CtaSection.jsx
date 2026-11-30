@@ -33,8 +33,27 @@ import {
   Eyebrow,
   BtnPrimary,
 } from "./LandingPrimitives";
+import { useRegistrationAllowed } from "../../hooks/useRegistrationAllowed";
 
 const CHAT_PATH = "/chat";
+
+const CtaRegisterButton = ({ reduceMotion }) => {
+  const { allowed } = useRegistrationAllowed();
+  if (!allowed) return null;
+  return (
+    <Magnetic disabled={reduceMotion} className="w-full sm:w-auto">
+      <BtnPrimary
+        to="/register"
+        size="lg"
+        wrapperClassName="w-full sm:w-auto"
+        className="w-full sm:w-auto"
+      >
+        Get started for free
+        <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
+      </BtnPrimary>
+    </Magnetic>
+  );
+};
 
 const AVATARS = [
   "from-primary to-secondary",
@@ -426,20 +445,7 @@ export const CtaSection = ({ isLoggedIn = false }) => {
                     </Magnetic>
                   ) : (
                     <>
-                      <Magnetic
-                        disabled={reduceMotion}
-                        className="w-full sm:w-auto"
-                      >
-                        <BtnPrimary
-                          to="/register"
-                          size="lg"
-                          wrapperClassName="w-full sm:w-auto"
-                          className="w-full sm:w-auto"
-                        >
-                          Get started for free
-                          <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
-                        </BtnPrimary>
-                      </Magnetic>
+                      <CtaRegisterButton reduceMotion={reduceMotion} />
                       <motion.div
                         className="w-full sm:w-auto"
                         whileHover={{ y: -2 }}

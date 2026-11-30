@@ -26,6 +26,7 @@ const useGroupCallListeners = () => {
       "gcall:kick": () => st().onKicked(),
       "gcall:ended": (p) => st().onEnded(p),
       "gcall:joined-elsewhere": (p) => st().onJoinedElsewhere(p),
+      "gcall:host-changed": (p) => st().onHostChanged?.(p),
       disconnect: (reason) => st().onSocketDisconnect(reason),
     };
 

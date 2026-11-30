@@ -19,6 +19,7 @@ import ResetPasswordPage from "./pages/auth/ResetPasswordPage";
 import LandingPage from "./pages/LandingPage";
 import UserProfileRoute from "./pages/UserProfileRoute";
 import SavedMessagesPage from "./pages/SavedMessagesPage";
+import AiStudioPage from "./pages/AiStudioPage";
 import { registerProtocolHandlerIfSupported } from "./utils/deepLink";
 
 import { useAuthStore } from "./store/useAuthStore";
@@ -46,21 +47,29 @@ import GiftAnimationOverlay from "./components/Chat/gift/GiftAnimationOverlay.js
 import AchievementUnlockModal from "./components/badges/AchievementUnlockModal.jsx";
 import { useBadgeStore } from "./store/useBadgeStore.js";
 import { useGiftStore } from "./store/useGiftStore.js";
+import {
+  usePlatformConfigStore,
+  getRetryBackoffDelayMs,
+} from "./store/usePlatformConfigStore.js";
+import { MaintenanceScreen } from "./components/common/MaintenanceScreen.jsx";
+import { RegistrationGuard } from "./components/common/RegistrationGuard.jsx";
 import StoryViewerModal from "./components/stories/StoryViewerModal.jsx";
 import StoryCreatorModal from "./components/stories/StoryCreatorModal.jsx";
 import StoryViewersModal from "./components/stories/StoryViewersModal.jsx";
 import MyStoriesModal from "./components/stories/MyStoriesModal.jsx";
+import AdminRoutes from "./admin/routes/AdminRoutes";
+import { resolvePostLoginDestination } from "./admin/utils/postLoginRedirect";
 
 const AuthRedirect = () => {
   const [searchParams] = useSearchParams();
+  const authUser = useAuthStore((s) => s.authUser);
   const rawRedirect = searchParams.get("redirect");
-  // Validate safe internal redirect (must start with / and not //) to prevent open redirect vulnerabilities
-  const safeRedirect =
-    rawRedirect && rawRedirect.startsWith("/") && !rawRedirect.startsWith("//")
-      ? rawRedirect
-      : "/chat";
-
-  return <Navigate to={safeRedirect} replace />;
+  return (
+    <Navigate
+      to={resolvePostLoginDestination(authUser, rawRedirect)}
+      replace
+    />
+  );
 };
 
 const App = () => {
@@ -113,6 +122,10 @@ const App = () => {
       useBadgeStore.getState().handleRealtimeUnlock(data);
     const onBadgeProgress = (data) =>
       useBadgeStore.getState().handleRealtimeProgress(data);
+    const onBadgeRevoked = (data) =>
+      useBadgeStore.getState().handleRealtimeRevoke(data);
+    const onBadgeCatalogUpdated = () =>
+      useBadgeStore.getState().handleRealtimeCatalogUpdate();
     const onGiftReceived = (data) => {
       if (data?.gift) {
         useGiftStore.getState().setCelebrationGift(data.gift);
@@ -130,6 +143,8 @@ const App = () => {
     socket.on("achievement:completed", onBadgeUnlocked);
     socket.on("badge:progress", onBadgeProgress);
     socket.on("achievement:progress", onBadgeProgress);
+    socket.on("badge:revoked", onBadgeRevoked);
+    socket.on("badge:catalog:updated", onBadgeCatalogUpdated);
     socket.on("message:gift:received", onGiftReceived);
     socket.on("gift:wallet:updated", onGiftWalletUpdated);
 
@@ -140,6 +155,8 @@ const App = () => {
       socket.off("achievement:completed", onBadgeUnlocked);
       socket.off("badge:progress", onBadgeProgress);
       socket.off("achievement:progress", onBadgeProgress);
+      socket.off("badge:revoked", onBadgeRevoked);
+      socket.off("badge:catalog:updated", onBadgeCatalogUpdated);
       socket.off("message:gift:received", onGiftReceived);
       socket.off("gift:wallet:updated", onGiftWalletUpdated);
     };
@@ -159,15 +176,147 @@ const App = () => {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
+  const isAdminRoute = pathname.startsWith("/admin");
+  const isAdminUser =
+    authUser?.role === "admin" ||
+    (Array.isArray(authUser?.adminRoles) && authUser.adminRoles.length > 0);
+  const isAdminSession = isAdminRoute || isAdminUser;
   const isAppLocked = useAppLockStore((s) => s.isLocked && s.isConfigured);
+  const platformConfig = usePlatformConfigStore((s) => s.config);
+  const platformStatus = usePlatformConfigStore((s) => s.status);
+  const retryCount = usePlatformConfigStore((s) => s.retryCount);
+  const fetchPublicConfig = usePlatformConfigStore((s) => s.fetchPublicConfig);
   const showNavbar = pathname === "/" || pathname === "/landing";
 
-  if (isCheckingAuth && !authUser) {
+  useEffect(() => {
+    if (isAdminRoute || platformStatus !== "error") return;
+    const delayMs = getRetryBackoffDelayMs(retryCount);
+    const timer = setTimeout(() => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        fetchPublicConfig({ force: true, isRetry: true });
+      }
+    }, delayMs);
+    return () => clearTimeout(timer);
+  }, [isAdminRoute, platformStatus, retryCount, fetchPublicConfig]);
+
+  useEffect(() => {
+    fetchPublicConfig();
+    const onMaint = (e) => {
+      if (typeof window !== "undefined" && window.location.pathname.startsWith("/admin")) {
+        return;
+      }
+      usePlatformConfigStore
+        .getState()
+        .setMaintenanceFromResponse(e?.detail?.message, e?.detail?.maintenanceEndAt);
+    };
+    const onRegDisabled = () => {
+      usePlatformConfigStore.getState().setRegistrationDisabledFromResponse();
+    };
+    const revalidate = () => {
+      if (typeof document === "undefined" || document.visibilityState === "visible") {
+        fetchPublicConfig({ force: true });
+      }
+    };
+    window.addEventListener("chatty:maintenance-mode", onMaint);
+    window.addEventListener("chatty:registration-disabled", onRegDisabled);
+    window.addEventListener("focus", revalidate);
+    window.addEventListener("online", revalidate);
+    document.addEventListener("visibilitychange", revalidate);
+    const pollMs = platformConfig.maintenanceMode ? 4000 : socket?.connected ? 45000 : 30000;
+    const intervalId = setInterval(() => {
+      if (!isAdminRoute && document.visibilityState === "visible") {
+        fetchPublicConfig({ force: true });
+      }
+    }, pollMs);
+    return () => {
+      window.removeEventListener("chatty:maintenance-mode", onMaint);
+      window.removeEventListener("chatty:registration-disabled", onRegDisabled);
+      window.removeEventListener("focus", revalidate);
+      window.removeEventListener("online", revalidate);
+      document.removeEventListener("visibilitychange", revalidate);
+      clearInterval(intervalId);
+    };
+  }, [fetchPublicConfig, isAdminRoute, platformConfig.maintenanceMode, socket?.connected]);
+
+  useEffect(() => {
+    if (isAdminRoute) return undefined;
+
+    const deadlines = [];
+    if (platformConfig.registrationEnabled === false && platformConfig.registrationReopenAt) {
+      deadlines.push(new Date(platformConfig.registrationReopenAt).getTime());
+    }
+    if (platformConfig.maintenanceMode === true && platformConfig.maintenanceEndAt) {
+      deadlines.push(new Date(platformConfig.maintenanceEndAt).getTime());
+    }
+
+    const validDeadlines = deadlines.filter((ms) => Number.isFinite(ms));
+    if (validDeadlines.length === 0) return undefined;
+
+    const earliestMs = Math.min(...validDeadlines);
+    const delayMs = earliestMs - Date.now() + 300;
+    if (delayMs > 86400000) return undefined;
+
+    const boundaryTimer = setTimeout(() => {
+      fetchPublicConfig({ force: true });
+    }, Math.max(300, delayMs));
+
+    return () => clearTimeout(boundaryTimer);
+  }, [
+    isAdminRoute,
+    fetchPublicConfig,
+    platformConfig.registrationEnabled,
+    platformConfig.registrationReopenAt,
+    platformConfig.maintenanceMode,
+    platformConfig.maintenanceEndAt,
+  ]);
+
+  useEffect(() => {
+    if (!isAdminRoute) {
+      fetchPublicConfig();
+    }
+  }, [pathname, isAdminRoute, fetchPublicConfig]);
+
+  useEffect(() => {
+    if (!socket) return;
+    const onPlatformSettings = (payload) => {
+      usePlatformConfigStore.getState().applyPublicConfig(payload);
+    };
+    socket.on("platform:settings_updated", onPlatformSettings);
+    socket.on("platform:settings:updated", onPlatformSettings);
+    socket.on("platform:public-settings-updated", onPlatformSettings);
+    return () => {
+      socket.off("platform:settings_updated", onPlatformSettings);
+      socket.off("platform:settings:updated", onPlatformSettings);
+      socket.off("platform:public-settings-updated", onPlatformSettings);
+    };
+  }, [socket]);
+
+  const handleRetryPlatform = async () => {
+    const next = await fetchPublicConfig({ force: true });
+    if (next && !next.maintenanceMode && !useAuthStore.getState().authUser) {
+      await useAuthStore.getState().checkAuth();
+    }
+  };
+
+  if (isCheckingAuth && !authUser && !isAdminRoute) {
     return <ChattyLoader />;
   }
 
+  if (platformConfig.maintenanceMode === true && !isAdminSession) {
+    return (
+      <>
+        <MaintenanceScreen
+          message={platformConfig.maintenanceMessage}
+          endAt={platformConfig.maintenanceEndAt}
+          onRetry={handleRetryPlatform}
+        />
+        <CustomToastContainer position="top-right" />
+      </>
+    );
+  }
+
   // Defensive DOM protection: If App Lock is active, render only the lock screen
-  if (authUser && isAppLocked) {
+  if (authUser && isAppLocked && !isAdminRoute) {
     return (
       <div className="min-h-screen bg-base-100 text-base-content">
         <AppLockScreen />
@@ -195,7 +344,15 @@ const App = () => {
 
           <Route
             path="/register"
-            element={!authUser ? <RegisterPage /> : <AuthRedirect />}
+            element={
+              !authUser ? (
+                <RegistrationGuard>
+                  <RegisterPage />
+                </RegistrationGuard>
+              ) : (
+                <AuthRedirect />
+              )
+            }
           />
 
           <Route path="/user/:username" element={<UserProfileRoute />} />
@@ -212,6 +369,16 @@ const App = () => {
           <Route
             path="/saved"
             element={authUser ? <SavedMessagesPage /> : <Navigate to="/login" replace />}
+          />
+
+          <Route
+            path="/ai"
+            element={authUser ? <AiStudioPage /> : <Navigate to="/login" replace />}
+          />
+
+          <Route
+            path="/ai-studio"
+            element={<Navigate to="/ai" replace />}
           />
 
           <Route
@@ -249,6 +416,8 @@ const App = () => {
             }
           />
 
+          <Route path="/admin/*" element={<AdminRoutes />} />
+
           <Route path="*" element={<Navigate to="/" replace />} />
         </Routes>
 
@@ -256,7 +425,7 @@ const App = () => {
         <GiftAnimationOverlay />
         <AchievementUnlockModal />
 
-        {authUser && (
+        {authUser && !isAdminRoute && (
           <>
             {pathname !== "/chat" && <SlidingSidebar mobileOnly />}
             <LiveLocationSender />

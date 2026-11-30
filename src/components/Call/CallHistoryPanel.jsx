@@ -26,6 +26,8 @@ import { useCallHistoryStore } from "../../store/useCallHistoryStore";
 import { useChatStore } from "../../store/useChatStore";
 import { useChatLockStore } from "../../store/useChatLockStore";
 import { useCall } from "../../context/CallContext";
+import { useCallingEnabled, guardCallingAction } from "../../hooks/useCallingEnabled";
+import CallFeatureIcon from "./common/CallFeatureIcon.jsx";
 import GroupCallHistoryPanel from "../group/GroupCallHistoryPanel.jsx";
 import CallAvatar from "./common/CallAvatar.jsx";
 import { formatCallTimer } from "./common/callTokens.js";
@@ -177,6 +179,13 @@ const CallHistoryRow = ({
   const { text, Icon, missed, isVideo } = getCallDescription(call);
   const userName = call.user?.fullName || call.user?.name || "User";
   const callId = String(call.id || call.callId);
+  const {
+    canInitiate: isCallingEnabled,
+    isDisabled: isCallingDisabled,
+    isLoading: isCallingLoading,
+    tooltip: callingTooltip,
+  } = useCallingEnabled();
+  const callDisabled = !isCallingEnabled || callStatus !== "idle";
 
   const [menuOpen, setMenuOpen] = useState(false);
   const menuRef = useRef(null);
@@ -307,9 +316,11 @@ const CallHistoryRow = ({
           {/* Quick Call Back Button */}
           <button
             type="button"
-            className="btn btn-ghost btn-circle btn-sm text-primary hover:bg-primary/10"
-            disabled={callStatus !== "idle"}
+            className="btn btn-ghost btn-circle btn-sm text-primary hover:bg-primary/10 disabled:opacity-45 disabled:cursor-not-allowed"
+            disabled={callDisabled}
+            aria-disabled={callDisabled ? "true" : undefined}
             onClick={() => {
+              if (!guardCallingAction()) return;
               if (call.user?.id) {
                 onStartCall(
                   { id: call.user.id, fullName: userName, avatar: call.user?.avatar },
@@ -319,9 +330,14 @@ const CallHistoryRow = ({
               onAfterOpen?.();
             }}
             aria-label={`Call ${userName} again`}
-            title={`Call ${userName} again`}
+            title={callingTooltip || `Call ${userName} again`}
           >
-            {isVideo ? <Video className="size-4" /> : <Phone className="size-4" />}
+            <CallFeatureIcon
+              type={isVideo ? "video" : "audio"}
+              disabled={isCallingDisabled}
+              loading={isCallingLoading}
+              className="size-4"
+            />
           </button>
 
           {/* Three-Dot Menu Button */}
@@ -340,7 +356,11 @@ const CallHistoryRow = ({
             <div className="absolute right-0 top-10 z-30 w-44 rounded-xl bg-base-100 p-1.5 shadow-xl border border-base-300 animate-in fade-in zoom-in-95 duration-150">
               <button
                 type="button"
+                disabled={callDisabled}
+                aria-disabled={callDisabled ? "true" : undefined}
+                title={callingTooltip || "Voice Call"}
                 onClick={() => {
+                  if (!guardCallingAction()) return;
                   setMenuOpen(false);
                   if (call.user?.id) {
                     onStartCall(
@@ -350,15 +370,24 @@ const CallHistoryRow = ({
                   }
                   onAfterOpen?.();
                 }}
-                className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs text-base-content hover:bg-base-200 transition-colors"
+                className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs text-base-content hover:bg-base-200 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
               >
-                <Phone className="size-3.5 text-primary" />
+                <CallFeatureIcon
+                  type="audio"
+                  disabled={isCallingDisabled}
+                  loading={isCallingLoading}
+                  className="size-3.5 text-primary"
+                />
                 <span>Voice Call</span>
               </button>
 
               <button
                 type="button"
+                disabled={callDisabled}
+                aria-disabled={callDisabled ? "true" : undefined}
+                title={callingTooltip || "Video Call"}
                 onClick={() => {
+                  if (!guardCallingAction()) return;
                   setMenuOpen(false);
                   if (call.user?.id) {
                     onStartCall(
@@ -368,9 +397,14 @@ const CallHistoryRow = ({
                   }
                   onAfterOpen?.();
                 }}
-                className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs text-base-content hover:bg-base-200 transition-colors"
+                className="flex w-full items-center gap-2.5 rounded-lg px-2.5 py-1.5 text-xs text-base-content hover:bg-base-200 transition-colors disabled:opacity-45 disabled:cursor-not-allowed"
               >
-                <Video className="size-3.5 text-success" />
+                <CallFeatureIcon
+                  type="video"
+                  disabled={isCallingDisabled}
+                  loading={isCallingLoading}
+                  className="size-3.5 text-success"
+                />
                 <span>Video Call</span>
               </button>
 

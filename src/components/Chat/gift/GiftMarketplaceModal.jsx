@@ -48,7 +48,10 @@ const GiftMarketplaceModal = ({
   parentMessageId = null,
 }) => {
   const authUser = useAuthStore((state) => state.authUser);
-  const isAdmin = authUser?.role === "admin";
+  const isAdmin =
+    authUser?.accountType === "admin" ||
+    authUser?.role === "admin" ||
+    Boolean(authUser?.adminRoles?.length);
 
   const {
     catalog,

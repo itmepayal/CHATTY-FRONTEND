@@ -17,6 +17,29 @@ import {
   BtnPrimary,
   TypingDots,
 } from "./LandingPrimitives";
+import { RegistrationLink } from "../common/RegistrationLink";
+
+const PrivacySectionCta = () => (
+  <RegistrationLink
+    as={BtnPrimary}
+    to="/register"
+    wrapperClassName="w-full sm:w-auto"
+    className="w-full sm:w-auto"
+    fallback={
+      <BtnPrimary
+        to="/login"
+        wrapperClassName="w-full sm:w-auto"
+        className="w-full sm:w-auto"
+      >
+        Sign in{" "}
+        <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
+      </BtnPrimary>
+    }
+  >
+    Get started free{" "}
+    <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
+  </RegistrationLink>
+);
 
 const Toggle = ({ checked, onChange, label, desc, icon: Icon }) => {
   const id = useId();
@@ -273,14 +296,7 @@ export const PrivacySection = () => (
               </li>
             ))}
           </ul>
-          <BtnPrimary
-            to="/register"
-            wrapperClassName="w-full sm:w-auto"
-            className="w-full sm:w-auto"
-          >
-            Get started free{" "}
-            <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
-          </BtnPrimary>
+          <PrivacySectionCta />
         </div>
 
         <div className="relative flex justify-center lg:justify-end">

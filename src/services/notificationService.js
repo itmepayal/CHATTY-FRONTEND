@@ -345,6 +345,20 @@ export const requestPermission = async () => {
   }
 };
 
+export const showReminderNotification = async ({ id, title, body, data = {} }) => {
+  if (typeof window === "undefined" || !("Notification" in window) || Notification.permission !== "granted") return null;
+  if (!isDesignatedNotifierTab()) return null;
+  if (id && !claimAction("notification", id)) return null;
+  const options = { body: body || "A reminder is due", icon: "/chatty-favicon.png", badge: "/chatty-favicon.png", tag: `chatty-reminder-${data.reminderId || id}-${data.early ? "pre" : "due"}`, renotify: false, data: { ...data, category: "system" } };
+  try {
+    if ("serviceWorker" in navigator) {
+      const registration = await navigator.serviceWorker.ready;
+      return await registration.showNotification(title || "Chatty reminder", { ...options, actions: [{ action: "snooze-10", title: "Snooze 10 min" }, { action: "complete", title: "Complete" }] });
+    }
+    return new Notification(title || "Chatty reminder", options);
+  } catch (error) { console.warn("[notificationService] Reminder notification could not be shown:", error?.message); return null; }
+};
+
 /**
  * Plays a two-tone Web Audio API chime as fallback.
  */
@@ -809,6 +823,7 @@ export default {
   handleIncomingMessage,
   getPermissionState,
   requestPermission,
+  showReminderNotification,
   playMessageSound,
   showDesktopNotification,
   formatNotificationPreview,

@@ -21,6 +21,8 @@ import { useAuthStore } from "../../../store/useAuthStore";
 import { usePrivacyStore } from "../../../store/usePrivacyStore";
 import { useContactStore } from "../../../store/useContactStore";
 import { useCall } from "../../../context/CallContext";
+import { useCallingEnabled } from "../../../hooks/useCallingEnabled";
+import CallFeatureIcon from "../../Call/common/CallFeatureIcon.jsx";
 import { useLastSeen } from "../../../hooks/useLastSeen.js";
 import ProfileImageViewer from "./ProfileImageViewer.jsx";
 import ChatHeaderActionsMenu from "./ChatHeaderActionsMenu.jsx";
@@ -82,6 +84,12 @@ export const ChatHeader = ({
   const contacts = useContactStore((st) => st.contacts);
 
   const { startCall, status: callStatus } = useCall();
+  const {
+    canInitiate: isCallingEnabled,
+    isDisabled: isCallingDisabled,
+    isLoading: isCallingLoading,
+    tooltip: callingTooltip,
+  } = useCallingEnabled();
   const [viewAvatar, setViewAvatar] = useState(false);
   const searchInputRef = useRef(null);
 
@@ -170,7 +178,10 @@ export const ChatHeader = ({
   );
   const callPeer = { id: selectedUser.id, fullName: selectedUser.fullName };
   const canCall =
-    callStatus === "idle" && !selectedUser.isBlocked && isContact;
+    isCallingEnabled &&
+    callStatus === "idle" &&
+    !selectedUser.isBlocked &&
+    isContact;
 
   // Has any active policy
   const hasActiveIndicator =
@@ -210,15 +221,37 @@ export const ChatHeader = ({
           id: "voice-call",
           label: "Voice call",
           icon: Phone,
+          iconElement: (
+            <CallFeatureIcon
+              type="audio"
+              disabled={isCallingDisabled}
+              loading={isCallingLoading}
+              className="size-4"
+            />
+          ),
           onClick: () => startCall(callPeer, "audio"),
           disabled: !canCall,
+          callingDisabled: isCallingDisabled,
+          callingLoading: isCallingLoading,
+          title: callingTooltip || undefined,
         },
         {
           id: "video-call",
           label: "Video call",
           icon: Video,
+          iconElement: (
+            <CallFeatureIcon
+              type="video"
+              disabled={isCallingDisabled}
+              loading={isCallingLoading}
+              className="size-4"
+            />
+          ),
           onClick: () => startCall(callPeer, "video"),
           disabled: !canCall,
+          callingDisabled: isCallingDisabled,
+          callingLoading: isCallingLoading,
+          title: callingTooltip || undefined,
         },
       ],
     },
@@ -494,7 +527,16 @@ export const ChatHeader = ({
                 {/* Voice Call */}
                 <ChatHeaderActionButton
                   icon={Phone}
+                  iconElement={
+                    <CallFeatureIcon
+                      type="audio"
+                      disabled={isCallingDisabled}
+                      loading={isCallingLoading}
+                      className="size-3.5 sm:size-4"
+                    />
+                  }
                   label="Voice call"
+                  title={callingTooltip || "Voice call"}
                   onClick={() => startCall(callPeer, "audio")}
                   disabled={!canCall}
                   className="flex"

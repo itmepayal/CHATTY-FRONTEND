@@ -27,6 +27,8 @@ import {
   ChatHeaderActions,
   ChatHeaderActionButton,
 } from "../Chat/Common/ChatHeaderPrimitives.jsx";
+import { useCallingEnabled } from "../../hooks/useCallingEnabled";
+import CallFeatureIcon from "../Call/common/CallFeatureIcon.jsx";
 
 const TypingDots = () => (
   <span className="inline-flex items-center gap-0.5" aria-hidden="true">
@@ -80,6 +82,13 @@ export const GroupChatHeader = ({
 }) => {
   const [viewAvatar, setViewAvatar] = useState(false);
   const searchInputRef = useRef(null);
+  const {
+    canInitiate: isCallingEnabled,
+    isDisabled: isCallingDisabled,
+    isLoading: isCallingLoading,
+    tooltip: callingTooltip,
+  } = useCallingEnabled();
+  const effectiveCallBlocked = callBlocked || !isCallingEnabled;
 
   // Close photo viewer when group changes
   useEffect(() => {
@@ -175,15 +184,37 @@ export const GroupChatHeader = ({
           id: "gcall-voice",
           label: "Group voice call",
           icon: Phone,
+          iconElement: (
+            <CallFeatureIcon
+              type="audio"
+              disabled={isCallingDisabled}
+              loading={isCallingLoading}
+              className="size-4"
+            />
+          ),
           onClick: () => startGroupCall?.(group.id, "audio", group.name),
-          disabled: callBlocked,
+          disabled: effectiveCallBlocked,
+          callingDisabled: isCallingDisabled,
+          callingLoading: isCallingLoading,
+          title: callingTooltip || undefined,
         },
         {
           id: "gcall-video",
           label: "Group video call",
           icon: Video,
+          iconElement: (
+            <CallFeatureIcon
+              type="video"
+              disabled={isCallingDisabled}
+              loading={isCallingLoading}
+              className="size-4"
+            />
+          ),
           onClick: () => startGroupCall?.(group.id, "video", group.name),
-          disabled: callBlocked,
+          disabled: effectiveCallBlocked,
+          callingDisabled: isCallingDisabled,
+          callingLoading: isCallingLoading,
+          title: callingTooltip || undefined,
         },
       ],
     },
@@ -428,13 +459,28 @@ export const GroupChatHeader = ({
                 {/* Group Voice Call */}
                 <ChatHeaderActionButton
                   icon={Phone}
+                  iconElement={
+                    <CallFeatureIcon
+                      type="audio"
+                      disabled={isCallingDisabled}
+                      loading={isCallingLoading}
+                      className="size-3.5 sm:size-4"
+                    />
+                  }
                   label={
-                    hasActiveGroupCall
+                    callingTooltip ||
+                    (hasActiveGroupCall
                       ? "A call is already running"
-                      : "Group voice call"
+                      : "Group voice call")
+                  }
+                  title={
+                    callingTooltip ||
+                    (hasActiveGroupCall
+                      ? "A call is already running"
+                      : "Group voice call")
                   }
                   onClick={() => startGroupCall?.(group.id, "audio", group.name)}
-                  disabled={callBlocked}
+                  disabled={effectiveCallBlocked}
                   className="flex"
                 />
 

@@ -9,6 +9,12 @@ import {
 } from "../lib/webrtc.js";
 import { VideoStreamProcessor } from "../lib/videoProcessor.js";
 import { ScreenShareManager, SCREEN_SHARE_STATE } from "../lib/screenShareManager.js";
+import { NetworkQualityMonitor } from "../lib/networkMonitor.js";
+import { usePlatformConfigStore } from "./usePlatformConfigStore.js";
+import {
+  CALLING_DISABLED_MESSAGE,
+  guardCallingAction,
+} from "../hooks/useCallingEnabled.js";
 
 let dynamicGroupIceServers = ICE_SERVERS;
 
@@ -25,6 +31,7 @@ export const refreshGroupIceServers = async () => {
 };
 
 const pcs = new Map();
+const peerMonitors = new Map();
 const pendingIce = new Map();
 const remoteStreams = new Map();
 let localStream = null;
@@ -32,6 +39,26 @@ let rawCameraStream = null;
 let screenStream = null;
 let groupVideoProcessor = null;
 let groupScreenShareManager = null;
+let groupHeartbeatTimer = null;
+
+const stopGroupHeartbeat = () => {
+  if (groupHeartbeatTimer) {
+    clearInterval(groupHeartbeatTimer);
+    groupHeartbeatTimer = null;
+  }
+};
+
+const startGroupHeartbeat = (callId) => {
+  stopGroupHeartbeat();
+  if (!callId) return;
+  groupHeartbeatTimer = setInterval(() => {
+    const sock = getSocket();
+    const activeId = useGroupCallStore.getState().callId;
+    if (sock?.connected && activeId === callId) {
+      sock.emit("gcall:heartbeat", { callId });
+    }
+  }, 15_000);
+};
 
 // Audio analysis for active speaker detection
 let audioCtx = null;
@@ -112,6 +139,7 @@ const REASONS = {
   offline: "You're offline. Check your connection.",
   timeout: "The server didn't respond. Try again.",
   error: "Something went wrong. Try again.",
+  "calls-disabled": CALLING_DISABLED_MESSAGE,
 };
 
 const getSocket = () => useAuthStore.getState().socket;
@@ -193,6 +221,11 @@ const patchPeer = (userId, patch) =>
   });
 
 const closePeer = (userId) => {
+  const mon = peerMonitors.get(userId);
+  if (mon) {
+    mon.stop();
+    peerMonitors.delete(userId);
+  }
   const pc = pcs.get(userId);
   if (pc) {
     pc.onicecandidate = null;
@@ -210,6 +243,7 @@ const createPeer = (userId, callId) => {
 
   const pc = new RTCPeerConnection({ iceServers: dynamicGroupIceServers });
   pcs.set(userId, pc);
+  const connectStartTs = Date.now();
 
   // add tracks BEFORE offer/answer so they're negotiated in the same round
   localStream?.getTracks().forEach((t) => pc.addTrack(t, localStream));
@@ -244,11 +278,44 @@ const createPeer = (userId, callId) => {
           ? s
           : { status: "connected", connectedAt: s.connectedAt || Date.now() },
       );
+
+      let mon = peerMonitors.get(userId);
+      if (!mon) {
+        mon = new NetworkQualityMonitor({
+          pc,
+          isVideoCall: useGroupCallStore.getState().type === "video",
+          connectStartTs,
+          intervalMs: 5000,
+          onTelemetrySample: (sample) => {
+            const sock = getSocket();
+            const activeCallId = useGroupCallStore.getState().callId;
+            if (sock?.connected && activeCallId === callId) {
+              sock.emit("gcall:quality-stats", {
+                callId,
+                peerUserId: userId,
+                sessionId: callId,
+                ...sample,
+              });
+            }
+          },
+        });
+        peerMonitors.set(userId, mon);
+        mon.start();
+      } else {
+        mon.markConnected();
+      }
     }
-    if (conn === "failed") {
-      const name =
-        useGroupCallStore.getState().peers[userId]?.fullName || "a participant";
-      toast.error(`Lost connection with ${name}. A TURN server may be needed.`);
+    if (conn === "failed" || conn === "closed") {
+      const mon = peerMonitors.get(userId);
+      if (mon) {
+        mon.stop();
+        peerMonitors.delete(userId);
+      }
+      if (conn === "failed") {
+        const name =
+          useGroupCallStore.getState().peers[userId]?.fullName || "a participant";
+        toast.error(`Lost connection with ${name}. A TURN server may be needed.`);
+      }
     }
   };
 
@@ -332,7 +399,12 @@ export const useGroupCallStore = create((set, get) => ({
 
   /* ---- teardown (keeps incoming / activeByGroup) ---- */
   reset: () => {
+    stopGroupHeartbeat();
     stopSpeakerDetection();
+    for (const mon of peerMonitors.values()) {
+      mon.stop();
+    }
+    peerMonitors.clear();
     [...pcs.keys()].forEach(closePeer);
     pcs.clear();
     pendingIce.clear();
@@ -358,8 +430,9 @@ export const useGroupCallStore = create((set, get) => ({
 
   /* ---- start a call ---- */
   startCall: async (groupId, type, groupName = "") => {
+    if (!guardCallingAction()) return;
     if (get().status !== "idle") return;
-    refreshGroupIceServers().catch(() => {});
+    await refreshGroupIceServers().catch(() => {});
     const gid = String(groupId);
 
     set({
@@ -411,12 +484,14 @@ export const useGroupCallStore = create((set, get) => ({
     }
 
     set({ callId: res.callId, isHost: true });
+    startGroupHeartbeat(res.callId);
   },
 
   /* ---- join a running call ---- */
   joinCall: async (groupId, groupName = "") => {
+    if (!guardCallingAction()) return;
     if (get().status !== "idle") return;
-    refreshGroupIceServers().catch(() => {});
+    await refreshGroupIceServers().catch(() => {});
     const gid = String(groupId);
 
     // ask the server first: we need the call type before opening camera/mic
@@ -482,6 +557,7 @@ export const useGroupCallStore = create((set, get) => ({
       peers,
       screenSharingPeerId: res.screenSharingUserId ? String(res.screenSharingUserId) : null,
     });
+    startGroupHeartbeat(res.callId);
 
     // tell everyone our initial mic/camera state
     emitMediaState();
@@ -795,6 +871,7 @@ export const useGroupCallStore = create((set, get) => ({
 
   /* ================= socket event handlers ================= */
   onIncoming: (p) => {
+    if (usePlatformConfigStore.getState().config?.callsEnabled === false) return;
     const gid = String(p.groupId);
     set((s) => ({
       activeByGroup: {
@@ -939,7 +1016,7 @@ export const useGroupCallStore = create((set, get) => ({
     get().reset();
   },
 
-  onEnded: ({ callId, groupId, status }) => {
+  onEnded: ({ callId, groupId, status, reason, endedByType }) => {
     set((s) => {
       const next = { ...s.activeByGroup };
       delete next[String(groupId)];
@@ -950,15 +1027,38 @@ export const useGroupCallStore = create((set, get) => ({
     });
 
     if (get().callId === callId) {
-      toast(status === "missed" ? "No one joined the call." : "Call ended.");
+      if (reason === "calls-disabled-by-admin" || reason === "calls-disabled") {
+        toast.error(CALLING_DISABLED_MESSAGE);
+      } else if (endedByType === "admin" || reason === "terminated-by-admin") {
+        toast.error("Call ended by administrator.");
+      } else if (status === "failed" || reason === "network-timeout") {
+        toast.error("Network disconnected.");
+      } else {
+        toast(status === "missed" ? "No one joined the call." : "Call ended.");
+      }
       get().reset();
     }
   },
 
   onJoinedElsewhere: ({ callId }) => {
+    if (get().callId === callId && get().status !== "idle") {
+      toast("Call moved to another device.");
+      get().reset();
+      return;
+    }
     set((s) => ({
       incoming: s.incoming?.callId === callId ? null : s.incoming,
     }));
+  },
+
+  onHostChanged: ({ callId, hostId }) => {
+    if (get().callId !== callId) return;
+    const me = useAuthStore.getState().authUser?._id;
+    const isNowHost = Boolean(me && hostId && String(me) === String(hostId));
+    set({ isHost: isNowHost });
+    if (isNowHost) {
+      toast("You are now the host of this group call.");
+    }
   },
 
   onSocketDisconnect: (reason) => {
@@ -968,3 +1068,17 @@ export const useGroupCallStore = create((set, get) => ({
     get().reset();
   },
 }));
+
+usePlatformConfigStore.subscribe((state, prevState) => {
+  const nextEnabled = state.config?.callsEnabled;
+  const prevEnabled = prevState?.config?.callsEnabled;
+  if (nextEnabled === false && prevEnabled !== false) {
+    const groupState = useGroupCallStore.getState();
+    const hadActive = groupState.status !== "idle";
+    useGroupCallStore.setState({ incoming: null, activeByGroup: {} });
+    if (hadActive) {
+      toast.error(CALLING_DISABLED_MESSAGE);
+      groupState.reset();
+    }
+  }
+});

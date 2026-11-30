@@ -1,8 +1,7 @@
-import { useState } from "react";
+import { useEffect, useState } from "react";
 import { ModalLayout, ModalHeader, ModalBody, ModalFooter, SecondaryButton, PrimaryButton } from "../chat-ui";
-import { ShieldAlert, Loader2, AlertTriangle } from "lucide-react";
+import { Loader2, AlertTriangle } from "lucide-react";
 import { useContactStore } from "../../store/useContactStore";
-import { customToast as toast } from "../toast";
 
 const REPORT_CATEGORIES = [
   { value: "spam", label: "Spam", desc: "Commercial spam, links, or unsolicited advertising" },
@@ -20,6 +19,13 @@ export const ReportUserModal = ({ open, onClose, user }) => {
   const reportUser = useContactStore((s) => s.reportUser);
 
   const userId = user?.id || user?._id;
+
+  useEffect(() => {
+    if (open) {
+      setReason("spam");
+      setDetails("");
+    }
+  }, [open, userId]);
 
   const handleSubmit = async (e) => {
     e?.preventDefault();

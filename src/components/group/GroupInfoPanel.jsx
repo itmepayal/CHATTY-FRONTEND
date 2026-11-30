@@ -15,6 +15,7 @@ import {
   X,
 } from "lucide-react";
 import { useGroupStore } from "../../store/useGroupStore";
+import { axiosInstance } from "../../lib/axios.js";
 import { useAuthStore } from "../../store/useAuthStore";
 import { usePrivacyStore } from "../../store/usePrivacyStore";
 import { useChatLockStore } from "../../store/useChatLockStore";
@@ -59,10 +60,27 @@ const GroupInfoPanel = ({
   });
 
   const [isSavingLock, setIsSavingLock] = useState(false);
+  const [databaseMessageCount, setDatabaseMessageCount] = useState(null);
   const [authModalConfig, setAuthModalConfig] = useState({
     open: false,
     mode: "enable",
   });
+
+  useEffect(() => {
+    if (!open || !groupId) return undefined;
+    let active = true;
+    axiosInstance
+      .get(`/groups/${groupId}/messages/count`)
+      .then((res) => {
+        if (active) setDatabaseMessageCount(res.data?.data?.count ?? 0);
+      })
+      .catch(() => {
+        if (active) setDatabaseMessageCount(null);
+      });
+    return () => {
+      active = false;
+    };
+  }, [open, groupId, groupMessages.length]);
 
   // Close on Escape on mobile / tablet
   useEffect(() => {
@@ -241,7 +259,7 @@ const GroupInfoPanel = ({
           <div className="grid grid-cols-4 gap-2 px-5 pb-4 select-none">
             <Stat
               icon={MessageSquareText}
-              value={messages.length}
+              value={databaseMessageCount ?? "—"}
               label="Messages"
             />
             <Stat icon={ImageIcon} value={photos.length} label="Photos" />

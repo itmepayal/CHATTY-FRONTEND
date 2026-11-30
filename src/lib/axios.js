@@ -38,9 +38,48 @@ const processQueue = (error, token = null) => {
 };
 
 axiosInstance.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    if (typeof window !== "undefined" && /\/ai\//.test(response.config?.url || "") && !/\/ai\/(usage|memory)/.test(response.config?.url || "")) {
+      window.dispatchEvent(new CustomEvent("chatty:ai-usage-updated"));
+    }
+    return response;
+  },
   async (error) => {
     const originalRequest = error.config;
+    if (typeof window !== "undefined" && /\/ai\//.test(originalRequest?.url || "") && !/\/ai\/(usage|memory)/.test(originalRequest?.url || "") && error?.code !== "ERR_CANCELED") {
+      window.dispatchEvent(new CustomEvent("chatty:ai-usage-updated"));
+    }
+
+    if (
+      error.response?.status === 503 &&
+      error.response?.data?.code === "MAINTENANCE_MODE"
+    ) {
+      if (
+        typeof window !== "undefined" &&
+        !window.location.pathname.startsWith("/admin")
+      ) {
+        window.dispatchEvent(
+          new CustomEvent("chatty:maintenance-mode", {
+            detail: {
+              message: error.response.data.message,
+              maintenanceEndAt: error.response.data.maintenanceEndAt ?? null,
+            },
+          }),
+        );
+      }
+      return Promise.reject(error);
+    }
+
+    if (
+      error.response?.status === 403 &&
+      (error.response?.data?.code === "REGISTRATION_CLOSED" ||
+        error.response?.data?.code === "REGISTRATION_DISABLED")
+    ) {
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("chatty:registration-disabled"));
+      }
+      return Promise.reject(error);
+    }
 
     if (error.response?.status === 423) {
       let chatId = null;
@@ -56,6 +95,11 @@ axiosInstance.interceptors.response.use(
       return Promise.reject(error);
     }
 
+    const isAdminRequest = Boolean(
+      originalRequest?.url?.includes("/admin/") ||
+      originalRequest?.url?.startsWith("/landing/admin"),
+    );
+
     if (
       !error.response ||
       error.response.status !== 401 ||
@@ -64,8 +108,55 @@ axiosInstance.interceptors.response.use(
       originalRequest.url?.includes("/auth/login") ||
       originalRequest.url?.includes("/auth/register") ||
       originalRequest.url?.includes("/auth/refresh") ||
-      originalRequest.url?.includes("/auth/check")
+      originalRequest.url?.includes("/auth/check") ||
+      originalRequest.url?.includes("/admin/auth/login") ||
+      originalRequest.url?.includes("/admin/auth/verify-2fa") ||
+      originalRequest.url?.includes("/admin/auth/enroll-mfa") ||
+      originalRequest.url?.includes("/admin/auth/refresh") ||
+      originalRequest.url?.includes("/admin/auth/me")
     ) {
+      return Promise.reject(error);
+    }
+
+    if (isAdminRequest) {
+      let adminToken = null;
+      try {
+        adminToken = sessionStorage.getItem("chatty-admin-token");
+      } catch {}
+      if (!adminToken) {
+        return Promise.reject(error);
+      }
+
+      originalRequest._retry = true;
+      try {
+        const refreshRes = await axiosInstance.post(
+          "/admin/auth/refresh",
+          {},
+          {
+            withCredentials: true,
+            headers: { Authorization: `Bearer ${adminToken}` },
+          },
+        );
+        const newToken =
+          refreshRes?.data?.data?.token?.accessToken ||
+          refreshRes?.data?.token?.accessToken ||
+          null;
+        if (newToken) {
+          try {
+            sessionStorage.setItem("chatty-admin-token", newToken);
+          } catch {}
+          originalRequest.headers = originalRequest.headers || {};
+          originalRequest.headers.Authorization = `Bearer ${newToken}`;
+          return axiosInstance(originalRequest);
+        }
+      } catch {}
+
+      try {
+        sessionStorage.removeItem("chatty-admin-token");
+      } catch {}
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(new CustomEvent("chatty:admin-auth-expired"));
+      }
       return Promise.reject(error);
     }
 

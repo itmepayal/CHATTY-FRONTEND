@@ -46,7 +46,10 @@ const CATEGORY_OPTIONS = [
 
 export default function BadgesSection() {
   const { authUser } = useAuthStore();
-  const isAdmin = authUser?.role === "admin";
+  const isAdmin =
+    authUser?.accountType === "admin" ||
+    authUser?.role === "admin" ||
+    Boolean(authUser?.adminRoles?.length);
 
   const {
     catalog = [],

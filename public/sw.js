@@ -1,11 +1,24 @@
-// Chatty Service Worker for Push Notifications and Deep-Linking
-
-self.addEventListener("install", (event) => {
+self.addEventListener("install", () => {
   self.skipWaiting();
 });
 
 self.addEventListener("activate", (event) => {
   event.waitUntil(self.clients.claim());
+});
+
+self.addEventListener("fetch", (event) => {
+  try {
+    const url = new URL(event.request.url);
+    if (
+      url.pathname.startsWith("/api/") ||
+      url.pathname === "/api" ||
+      url.pathname.startsWith("/socket.io/")
+    ) {
+      return;
+    }
+  } catch {
+    return;
+  }
 });
 
 self.addEventListener("push", (event) => {
@@ -20,11 +33,17 @@ self.addEventListener("push", (event) => {
       badge: "/chatty-favicon.png",
       tag: payload.tag || `chatty-notif-${Date.now()}`,
       data: payload.data || {},
-      renotify: true,
+      renotify: false,
+      actions: payload.data?.reminderId
+        ? [
+            { action: "snooze-10", title: "Snooze 10 min" },
+            { action: "complete", title: "Complete" },
+          ]
+        : [],
     };
 
     event.waitUntil(self.registration.showNotification(title, options));
-  } catch (err) {
+  } catch {
     const text = event.data.text();
     event.waitUntil(
       self.registration.showNotification("Chatty", {
@@ -39,6 +58,17 @@ self.addEventListener("notificationclick", (event) => {
   event.notification.close();
 
   const data = event.notification.data || {};
+  if (data.reminderId && (event.action === "snooze-10" || event.action === "complete")) {
+    const endpoint = event.action === "complete" ? "complete" : "snooze";
+    const payload = event.action === "complete" ? {} : { preset: "10m" };
+    event.waitUntil(fetch(`/api/v1/reminders/${encodeURIComponent(data.reminderId)}/${endpoint}`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).catch(() => {}));
+    return;
+  }
   let targetUrl = "/";
 
   if (data.peerId) {

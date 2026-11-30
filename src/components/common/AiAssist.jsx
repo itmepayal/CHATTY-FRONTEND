@@ -20,6 +20,8 @@ import {
 import { customToast } from "../toast";
 import { AI_TONES, useAiStore } from "../../store/useAiStore";
 import { useSettingsStore } from "../../store/UseSettingsStore";
+import { usePlatformConfigStore } from "../../store/usePlatformConfigStore";
+import AiHubModal from "../ai/AiHubModal.jsx";
 
 /* ---------- constants ---------- */
 
@@ -137,6 +139,8 @@ const AiAssist = ({
   onApply,
   disabled = false,
   resetKey,
+  peerId = null,
+  isGroup = false,
   className = "",
 }) => {
   const {
@@ -153,8 +157,12 @@ const AiAssist = ({
   const { aiEnabled, aiDefaultTone, aiShowChanges } = useSettingsStore(
     (st) => st.settings,
   );
+  const platformAiEnabled = usePlatformConfigStore(
+    (s) => s.config.aiAssistantEnabled !== false,
+  );
 
   const [open, setOpen] = useState(false);
+  const [showAiHub, setShowAiHub] = useState(false);
   const [showDiff, setShowDiff] = useState(aiShowChanges);
   const [isEditingDraft, setIsEditingDraft] = useState(false);
   const [editableValue, setEditableValue] = useState("");
@@ -296,7 +304,7 @@ const AiAssist = ({
         zIndex: 50,
       };
 
-  if (!aiEnabled) return null;
+  if (!aiEnabled || !platformAiEnabled) return null;
 
   return (
     <div ref={wrapRef} className="relative inline-flex items-center">
@@ -410,6 +418,20 @@ const AiAssist = ({
                   );
                 })}
               </div>
+            </div>
+
+            {/* Full AI Studio Hub Launch Button */}
+            <div className="border-t border-base-300/60 pt-2 mt-2 px-1">
+              <button
+                type="button"
+                onClick={() => {
+                  setOpen(false);
+                  setShowAiHub(true);
+                }}
+                className="w-full py-1.5 px-2.5 rounded-xl text-xs flex items-center justify-center gap-1.5 font-bold bg-primary text-primary-content shadow-xs cursor-pointer hover:bg-primary/90 transition-colors"
+              >
+                <Sparkles className="size-3.5" /> Full AI Studio (82+ Tools)
+              </button>
             </div>
           </div>
         )}
@@ -554,6 +576,19 @@ const AiAssist = ({
             </div>
           </div>
         )}
+
+      {showAiHub && (
+        <AiHubModal
+          open={showAiHub}
+          onClose={() => setShowAiHub(false)}
+          sourceChatId={peerId}
+          sourceIsGroup={isGroup}
+          onInsertIntoChat={(content) => {
+            if (onApply) onApply(content);
+            setShowAiHub(false);
+          }}
+        />
+      )}
     </div>
   );
 };

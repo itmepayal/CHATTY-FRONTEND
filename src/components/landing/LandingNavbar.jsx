@@ -10,6 +10,7 @@ import { Link } from "react-router-dom";
 import { Menu, X, MessageSquare, ArrowRight } from "lucide-react";
 import { EASE, SPRING, NAV_LINKS } from "./landingData";
 import { LogoBox, BtnPrimary } from "./LandingPrimitives";
+import { RegistrationLink } from "../common/RegistrationLink";
 
 const CHAT_PATH = "/chat";
 
@@ -150,9 +151,9 @@ export const LandingNavbar = ({
                   >
                     Log in
                   </Link>
-                  <BtnPrimary to="/register" className="btn-sm rounded-full">
+                  <RegistrationLink as={BtnPrimary} to="/register" className="btn-sm rounded-full">
                     Get started
-                  </BtnPrimary>
+                  </RegistrationLink>
                 </>
               )}
             </div>
@@ -248,13 +249,14 @@ export const LandingNavbar = ({
                       >
                         Log in
                       </Link>
-                      <BtnPrimary
+                      <RegistrationLink
+                        as={BtnPrimary}
                         to="/register"
                         wrapperClassName="flex-1"
                         className="h-11 min-h-0 w-full text-sm"
                       >
                         Get started
-                      </BtnPrimary>
+                      </RegistrationLink>
                     </>
                   )}
                 </div>

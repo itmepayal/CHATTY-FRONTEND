@@ -598,7 +598,14 @@ export const StoryViewerModal = () => {
               >
                 <Eye className="size-4 text-primary" />
                 <span>
-                  {currentStory.viewCount || currentStory.views?.length || 0} Viewers
+                  {(() => {
+                    const count =
+                      currentStory.viewCount ??
+                      currentStory.uniqueViewers ??
+                      currentStory.views?.length ??
+                      0;
+                    return `${count} ${count === 1 ? "Viewer" : "Viewers"}`;
+                  })()}
                 </span>
               </button>
 

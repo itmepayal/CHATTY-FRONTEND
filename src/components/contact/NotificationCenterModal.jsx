@@ -31,6 +31,7 @@ import { useContactStore } from "../../store/useContactStore.js";
 import { useStoryStore } from "../../store/useStoryStore.js";
 import { useNavigate } from "react-router-dom";
 import { formatDistanceToNow } from "../../utils/timeUtils.js";
+import { axiosInstance } from "../../lib/axios.js";
 
 const CATEGORY_TABS = [
   { id: "all", label: "All", icon: Bell },
@@ -64,9 +65,11 @@ export const NotificationCenterModal = ({ open, onClose }) => {
   } = useNotificationStore();
 
   const [search, setSearch] = useState("");
+  const [reminderActionId, setReminderActionId] = useState(null);
   const setSelectedUser = useChatStore((s) => s.setSelectedUser);
   const selectGroup = useGroupStore((s) => s.selectGroup);
   const navigate = useNavigate();
+  const handleReminderAction = async (reminderId, action) => { setReminderActionId(reminderId); try { await axiosInstance.post(`/reminders/${reminderId}/${action}`, action === "snooze" ? { preset: "10m" } : {}); await fetchNotifications(); } catch { /* the reminder list exposes retryable server errors */ } finally { setReminderActionId(null); } };
 
   useEffect(() => {
     if (open) {
@@ -410,6 +413,8 @@ export const NotificationCenterModal = ({ open, onClose }) => {
                         <span>{getActionLabel(n)}</span>
                         <ChevronRight className="size-3" />
                       </button>
+
+                      {n.type === "reminder_fired" && n.data?.reminderId && <><button type="button" disabled={reminderActionId === n.data.reminderId} onClick={() => void handleReminderAction(n.data.reminderId, "snooze")} className="btn btn-xs btn-ghost h-7 rounded-lg px-2 text-[11px]">Snooze 10 min</button><button type="button" disabled={reminderActionId === n.data.reminderId} onClick={() => void handleReminderAction(n.data.reminderId, "complete")} className="btn btn-xs btn-ghost h-7 rounded-lg px-2 text-[11px]">Complete</button></>}
 
                       {isUnread ? (
                         <button

@@ -59,6 +59,7 @@ import {
   Bookmark,
   BarChart2,
   Gift,
+  Bell,
 } from "lucide-react";
 import { customToast } from "../toast";
 import EmojiPicker from "emoji-picker-react";
@@ -72,6 +73,8 @@ import { usePrivacyStore } from "../../store/usePrivacyStore.js";
 import { useChatPrefsStore } from "../../store/useChatPrefsStore.js";
 import { useCallHistoryStore } from "../../store/useCallHistoryStore";
 import { useCall } from "../../context/CallContext";
+import { useCallingEnabled } from "../../hooks/useCallingEnabled";
+import CallFeatureIcon from "../Call/common/CallFeatureIcon.jsx";
 import { useIsBlocked, BlockedBanner } from "../../hooks/useIsBlocked";
 import { chatStyle, formatTime } from "../../hooks/useApplySettings";
 import useVoiceRecorder, {
@@ -121,6 +124,7 @@ import ThreadPanel from "./thread/ThreadPanel.jsx";
 import PollCard from "./poll/PollCard.jsx";
 import CreatePollModal from "./poll/CreatePollModal.jsx";
 import SaveMessageModal from "./saved/SaveMessageModal.jsx";
+import SetReminderDialog from "../ai/SetReminderDialog.jsx";
 import ViewOnceMediaModal from "./viewOnce/ViewOnceMediaModal.jsx";
 import GiftPickerModal from "./gift/GiftPickerModal.jsx";
 import GiftMessageBubble from "./gift/GiftMessageBubble.jsx";
@@ -539,7 +543,17 @@ const Equalizer = ({ active }) => (
 /* ------------------------------------------------------------------ */
 /*  1:1 call log row (shows inside the chat timeline)                  */
 /* ------------------------------------------------------------------ */
-const CallLogRow = ({ item, prev, s, cs, onCallBack, disabled }) => {
+const CallLogRow = ({
+  item,
+  prev,
+  s,
+  cs,
+  onCallBack,
+  disabled,
+  callingDisabled = false,
+  callingLoading = false,
+  callingTooltip = null,
+}) => {
   const c = item.call;
   const kind = c.type === "video" ? "Video" : "Voice";
   const incoming = c.direction === "incoming";
@@ -589,17 +603,21 @@ const CallLogRow = ({ item, prev, s, cs, onCallBack, disabled }) => {
           </div>
           <button
             type="button"
-            className="btn btn-ghost btn-xs btn-circle shrink-0 text-primary"
-            onClick={onCallBack}
+            className={`btn btn-ghost btn-xs btn-circle shrink-0 text-primary ${
+              disabled ? "disabled:cursor-not-allowed disabled:opacity-45" : ""
+            }`}
+            onClick={disabled ? undefined : onCallBack}
             disabled={disabled}
+            aria-disabled={disabled ? "true" : undefined}
             aria-label="Call again"
-            title="Call again"
+            title={callingTooltip || "Call again"}
           >
-            {c.type === "video" ? (
-              <Video className="size-4" />
-            ) : (
-              <Phone className="size-4" />
-            )}
+            <CallFeatureIcon
+              type={c.type === "video" ? "video" : "audio"}
+              disabled={callingDisabled}
+              loading={callingLoading}
+              className="size-4"
+            />
           </button>
         </div>
       </div>
@@ -1469,6 +1487,7 @@ const ChatInput = () => {
         onTyping={handleTyping}
         onStopTyping={stopTyping}
         peerId={selectedUser?.id}
+        isGroup={false}
       />
 
       <AnimatePresence>
@@ -2282,6 +2301,12 @@ const ChatContainer = ({ onToggleInfo, isInfoOpen = false }) => {
   const fetchCalls = useCallHistoryStore((st) => st.fetchCalls);
   const markCallsAsSeen = useCallHistoryStore((st) => st.markCallsAsSeen);
   const { startCall, status: callStatus } = useCall();
+  const {
+    canInitiate: isCallingEnabled,
+    isDisabled: isCallingDisabled,
+    isLoading: isCallingLoading,
+    tooltip: callingTooltip,
+  } = useCallingEnabled();
 
   const listRef = useRef(null);
   const stickToBottomRef = useRef(true);
@@ -2313,6 +2338,7 @@ const ChatContainer = ({ onToggleInfo, isInfoOpen = false }) => {
   const [e2eeInfoOpen, setE2eeInfoOpen] = useState(false);
   const [savingMessage, setSavingMessage] = useState(null);
   const [viewOnceMessage, setViewOnceMessage] = useState(null);
+  const [reminderMessage, setReminderMessage] = useState(null);
 
   // my active live share in this chat (if any)
   const myLiveShare = Object.values(liveShares || {}).find(
@@ -2503,6 +2529,15 @@ const ChatContainer = ({ onToggleInfo, isInfoOpen = false }) => {
     clearTimeout(highlightTimer.current);
     highlightTimer.current = setTimeout(() => setHighlightId(null), 1600);
   }, []);
+
+  useEffect(() => {
+    const handleLocalSearchJump = (event) => {
+      const { messageId, chatType, chatId } = event.detail || {};
+      if (chatType === "direct" && String(chatId) === String(selectedUser?.id)) scrollToMessage(messageId);
+    };
+    window.addEventListener("chatty:jump-to-message", handleLocalSearchJump);
+    return () => window.removeEventListener("chatty:jump-to-message", handleLocalSearchJump);
+  }, [scrollToMessage, selectedUser?.id]);
 
   useEffect(() => () => clearTimeout(highlightTimer.current), []);
 
@@ -2844,6 +2879,7 @@ const ChatContainer = ({ onToggleInfo, isInfoOpen = false }) => {
           onClick={() => handleReply(msg)}
         />
       )}
+      {!f.isDeleted && msg.text && <MenuItem large={large} icon={Bell} label="Set reminder" onClick={() => { setReminderMessage(msg); closePopover(); }} />}
       {!f.isDeleted && (
         <MenuItem
           large={large}
@@ -3188,7 +3224,10 @@ const ChatContainer = ({ onToggleInfo, isInfoOpen = false }) => {
                   prev={timeline[i - 1]}
                   s={s}
                   cs={cs}
-                  disabled={callStatus !== "idle" || isBlocked}
+                  disabled={!isCallingEnabled || callStatus !== "idle" || isBlocked}
+                  callingDisabled={isCallingDisabled}
+                  callingLoading={isCallingLoading}
+                  callingTooltip={callingTooltip}
                   onCallBack={() =>
                     startCall(
                       {
@@ -3426,6 +3465,7 @@ const ChatContainer = ({ onToggleInfo, isInfoOpen = false }) => {
         </AnimatePresence>
 
         {/* Forward modal */}
+        {reminderMessage && <SetReminderDialog message={reminderMessage} sourceChatId={selectedUser?.id || selectedUser?._id} sourceChatType="direct" onClose={() => setReminderMessage(null)} />}
         <AnimatePresence>
           {forwardMsg && (
             <ForwardModal
