@@ -38,9 +38,17 @@ const processQueue = (error, token = null) => {
 };
 
 axiosInstance.interceptors.response.use(
-  (response) => response,
+  (response) => {
+    if (typeof window !== "undefined" && /\/ai\//.test(response.config?.url || "") && !/\/ai\/(usage|memory)/.test(response.config?.url || "")) {
+      window.dispatchEvent(new CustomEvent("chatty:ai-usage-updated"));
+    }
+    return response;
+  },
   async (error) => {
     const originalRequest = error.config;
+    if (typeof window !== "undefined" && /\/ai\//.test(originalRequest?.url || "") && !/\/ai\/(usage|memory)/.test(originalRequest?.url || "") && error?.code !== "ERR_CANCELED") {
+      window.dispatchEvent(new CustomEvent("chatty:ai-usage-updated"));
+    }
 
     if (
       error.response?.status === 503 &&
@@ -87,7 +95,10 @@ axiosInstance.interceptors.response.use(
       return Promise.reject(error);
     }
 
-    const isAdminRequest = Boolean(originalRequest?.url?.includes("/admin/"));
+    const isAdminRequest = Boolean(
+      originalRequest?.url?.includes("/admin/") ||
+      originalRequest?.url?.startsWith("/landing/admin"),
+    );
 
     if (
       !error.response ||

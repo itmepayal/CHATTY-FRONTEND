@@ -739,7 +739,6 @@ export const adminApi = {
   async updateAiQuotaDefaults(payload: {
     defaultAiMonthlyQuota?: {
       text?: number;
-      images?: number;
       voiceMinutes?: number;
       analysis?: number;
     };

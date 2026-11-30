@@ -358,7 +358,7 @@ export const PERMISSION_CATALOG: Record<string, RbacPermissionDefinition> = {
     id: "ai.quotas.update",
     name: "Update AI Quotas",
     description:
-      "Adjust monthly AI text, image, voice, and analysis quotas per user.",
+      "Adjust monthly AI text, voice, and analysis quotas per user.",
     module: "ai",
     risk: "medium",
     accessType: "write",

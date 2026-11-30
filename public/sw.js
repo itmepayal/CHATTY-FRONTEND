@@ -33,7 +33,13 @@ self.addEventListener("push", (event) => {
       badge: "/chatty-favicon.png",
       tag: payload.tag || `chatty-notif-${Date.now()}`,
       data: payload.data || {},
-      renotify: true,
+      renotify: false,
+      actions: payload.data?.reminderId
+        ? [
+            { action: "snooze-10", title: "Snooze 10 min" },
+            { action: "complete", title: "Complete" },
+          ]
+        : [],
     };
 
     event.waitUntil(self.registration.showNotification(title, options));
@@ -52,6 +58,17 @@ self.addEventListener("notificationclick", (event) => {
   event.notification.close();
 
   const data = event.notification.data || {};
+  if (data.reminderId && (event.action === "snooze-10" || event.action === "complete")) {
+    const endpoint = event.action === "complete" ? "complete" : "snooze";
+    const payload = event.action === "complete" ? {} : { preset: "10m" };
+    event.waitUntil(fetch(`/api/v1/reminders/${encodeURIComponent(data.reminderId)}/${endpoint}`, {
+      method: "POST",
+      credentials: "include",
+      headers: { "Content-Type": "application/json" },
+      body: JSON.stringify(payload),
+    }).catch(() => {}));
+    return;
+  }
   let targetUrl = "/";
 
   if (data.peerId) {

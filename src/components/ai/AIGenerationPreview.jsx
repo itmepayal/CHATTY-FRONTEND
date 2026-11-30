@@ -1,12 +1,11 @@
 import React, { useState } from "react";
-import { Copy, Check, Download, Share2, RefreshCw } from "lucide-react";
+import { Copy, Check, RefreshCw } from "lucide-react";
 import { IconButton, PrimaryButton, SecondaryButton } from "../chat-ui";
 import { customToast as toast } from "../toast/customToastService";
 
 export const AIGenerationPreview = ({
   title = "Generated Output",
   content,
-  imageUrl,
   onRegenerate,
   onApply,
   applyLabel = "Insert into Chat",
@@ -16,7 +15,7 @@ export const AIGenerationPreview = ({
   const [copied, setCopied] = useState(false);
 
   const handleCopy = async () => {
-    const textToCopy = typeof content === "string" ? content : imageUrl || "";
+    const textToCopy = typeof content === "string" ? content : "";
     if (!textToCopy) return;
     try {
       await navigator.clipboard.writeText(textToCopy);
@@ -26,16 +25,6 @@ export const AIGenerationPreview = ({
     } catch {
       toast.error("Failed to copy.");
     }
-  };
-
-  const handleDownloadImage = () => {
-    if (!imageUrl) return;
-    const a = document.createElement("a");
-    a.href = imageUrl;
-    a.download = `chatty-ai-image-${Date.now()}.png`;
-    document.body.appendChild(a);
-    a.click();
-    document.body.removeChild(a);
   };
 
   return (
@@ -56,15 +45,6 @@ export const AIGenerationPreview = ({
               onClick={handleCopy}
             />
           )}
-          {imageUrl && (
-            <IconButton
-              icon={Download}
-              label="Download image"
-              size="xs"
-              variant="ghost"
-              onClick={handleDownloadImage}
-            />
-          )}
           {onRegenerate && (
             <IconButton
               icon={RefreshCw}
@@ -78,15 +58,7 @@ export const AIGenerationPreview = ({
       </div>
 
       <div className="p-4 bg-base-100 min-h-[100px] flex items-center justify-center">
-        {imageUrl ? (
-          <div className="relative group max-w-md mx-auto rounded-xl overflow-hidden border border-base-300/60 shadow-xs bg-base-200">
-            <img
-              src={imageUrl}
-              alt="Generated result"
-              className="w-full h-auto object-cover max-h-[380px]"
-            />
-          </div>
-        ) : diffChanges && diffChanges.length > 0 ? (
+        {diffChanges && diffChanges.length > 0 ? (
           <div className="w-full text-xs sm:text-sm leading-relaxed p-1">
             {diffChanges.map((part, idx) => {
               if (part.added) {

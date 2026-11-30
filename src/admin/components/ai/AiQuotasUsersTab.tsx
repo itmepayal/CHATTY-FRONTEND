@@ -46,7 +46,6 @@ interface AiQuotasUsersTabProps {
     userId: string,
     payload: {
       text?: number;
-      images?: number;
       voiceMinutes?: number;
       analysis?: number;
       reason?: string;
@@ -139,7 +138,6 @@ export const AiQuotasUsersTab: React.FC<AiQuotasUsersTabProps> = ({
   );
   const [quotaForm, setQuotaForm] = useState({
     text: "500",
-    images: "50",
     voiceMinutes: "60",
     analysis: "200",
     reason: "",
@@ -148,7 +146,6 @@ export const AiQuotasUsersTab: React.FC<AiQuotasUsersTabProps> = ({
   const [defaultsOpen, setDefaultsOpen] = useState(false);
   const [defaultsForm, setDefaultsForm] = useState({
     text: String(defaultQuotas.text),
-    images: String(defaultQuotas.images),
     voiceMinutes: String(defaultQuotas.voiceMinutes),
     analysis: String(defaultQuotas.analysis),
     enforce: enforceUserQuotas,
@@ -172,7 +169,6 @@ export const AiQuotasUsersTab: React.FC<AiQuotasUsersTabProps> = ({
     setEditingQuotaRow(row);
     setQuotaForm({
       text: String(row.quotaLimits?.text ?? defaultQuotas.text),
-      images: String(row.quotaLimits?.images ?? defaultQuotas.images),
       voiceMinutes: String(
         row.quotaLimits?.voiceMinutes ?? defaultQuotas.voiceMinutes,
       ),
@@ -184,8 +180,7 @@ export const AiQuotasUsersTab: React.FC<AiQuotasUsersTabProps> = ({
   const openDefaultsModal = () => {
     setDefaultsForm({
       text: String(defaultQuotas.text),
-      images: String(defaultQuotas.images),
-      voiceMinutes: String(defaultQuotas.voiceMinutes),
+        voiceMinutes: String(defaultQuotas.voiceMinutes),
       analysis: String(defaultQuotas.analysis),
       enforce: enforceUserQuotas,
       reason: "",
@@ -247,17 +242,6 @@ export const AiQuotasUsersTab: React.FC<AiQuotasUsersTabProps> = ({
           label="Requests"
           used={row.textRequests || 0}
           limit={row.quotaLimits?.text ?? defaultQuotas.text}
-        />
-      ),
-    },
-    {
-      key: "images",
-      header: "Images",
-      render: (row) => (
-        <QuotaProgressMini
-          label="Generated"
-          used={row.imageGenerations || 0}
-          limit={row.quotaLimits?.images ?? defaultQuotas.images}
         />
       ),
     },
@@ -388,9 +372,6 @@ export const AiQuotasUsersTab: React.FC<AiQuotasUsersTabProps> = ({
               Text: <strong className="ml-1">{defaultQuotas.text}</strong>
             </span>
             <span className="badge badge-ghost border-base-300">
-              Images: <strong className="ml-1">{defaultQuotas.images}</strong>
-            </span>
-            <span className="badge badge-ghost border-base-300">
               Voice: <strong className="ml-1">{defaultQuotas.voiceMinutes}m</strong>
             </span>
             <span className="badge badge-ghost border-base-300">
@@ -492,7 +473,6 @@ export const AiQuotasUsersTab: React.FC<AiQuotasUsersTabProps> = ({
             if (!editingQuotaRow?.userId?._id) return;
             await onSaveUserQuota(String(editingQuotaRow.userId._id), {
               text: Number(quotaForm.text),
-              images: Number(quotaForm.images),
               voiceMinutes: Number(quotaForm.voiceMinutes),
               analysis: Number(quotaForm.analysis),
               reason: quotaForm.reason.trim() || "Adjusted monthly user AI quota",
@@ -512,20 +492,6 @@ export const AiQuotasUsersTab: React.FC<AiQuotasUsersTabProps> = ({
                 value={quotaForm.text}
                 onChange={(e) =>
                   setQuotaForm((f) => ({ ...f, text: e.target.value }))
-                }
-              />
-            </div>
-            <div>
-              <label className="text-xs font-semibold block mb-1">
-                Image Generations Limit
-              </label>
-              <input
-                type="number"
-                min={0}
-                className="input input-bordered input-sm w-full"
-                value={quotaForm.images}
-                onChange={(e) =>
-                  setQuotaForm((f) => ({ ...f, images: e.target.value }))
                 }
               />
             </div>
@@ -610,7 +576,6 @@ export const AiQuotasUsersTab: React.FC<AiQuotasUsersTabProps> = ({
             await onSaveGlobalDefaults({
               defaultAiMonthlyQuota: {
                 text: Number(defaultsForm.text),
-                images: Number(defaultsForm.images),
                 voiceMinutes: Number(defaultsForm.voiceMinutes),
                 analysis: Number(defaultsForm.analysis),
               },
@@ -654,20 +619,6 @@ export const AiQuotasUsersTab: React.FC<AiQuotasUsersTabProps> = ({
                 value={defaultsForm.text}
                 onChange={(e) =>
                   setDefaultsForm((f) => ({ ...f, text: e.target.value }))
-                }
-              />
-            </div>
-            <div>
-              <label className="text-xs font-semibold block mb-1">
-                Default Image Generations
-              </label>
-              <input
-                type="number"
-                min={0}
-                className="input input-bordered input-sm w-full"
-                value={defaultsForm.images}
-                onChange={(e) =>
-                  setDefaultsForm((f) => ({ ...f, images: e.target.value }))
                 }
               />
             </div>
@@ -899,13 +850,6 @@ export const AiQuotasUsersTab: React.FC<AiQuotasUsersTabProps> = ({
                     <div className="font-bold text-sm tabular-nums">
                       {detailData.usage.textRequests || 0} /{" "}
                       {detailData.quotaStatus?.limits?.text}
-                    </div>
-                  </div>
-                  <div className="rounded-lg border border-base-300 p-2.5">
-                    <div className="text-base-content/60">Images</div>
-                    <div className="font-bold text-sm tabular-nums">
-                      {detailData.usage.imageGenerations || 0} /{" "}
-                      {detailData.quotaStatus?.limits?.images}
                     </div>
                   </div>
                   <div className="rounded-lg border border-base-300 p-2.5">

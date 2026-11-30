@@ -117,6 +117,7 @@ const AdminSettingsPage = lazy(() =>
     default: m.AdminSettingsPage,
   })),
 );
+const AdminLandingPage = lazy(() => import("../pages/AdminLandingPage").then((m) => ({ default: m.AdminLandingPage })));
 
 const ProtectedAdminShell: React.FC<{
   permission?: string | string[];
@@ -374,6 +375,7 @@ export const AdminRoutes: React.FC = () => {
             </ProtectedAdminShell>
           }
         />
+        <Route path="landing" element={<ProtectedAdminShell permission="landing.content.read"><AdminLandingPage /></ProtectedAdminShell>} />
 
         <Route path="*" element={<Navigate to="/admin/dashboard" replace />} />
       </Routes>

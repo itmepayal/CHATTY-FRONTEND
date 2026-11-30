@@ -139,6 +139,8 @@ const AiAssist = ({
   onApply,
   disabled = false,
   resetKey,
+  peerId = null,
+  isGroup = false,
   className = "",
 }) => {
   const {
@@ -579,6 +581,8 @@ const AiAssist = ({
         <AiHubModal
           open={showAiHub}
           onClose={() => setShowAiHub(false)}
+          sourceChatId={peerId}
+          sourceIsGroup={isGroup}
           onInsertIntoChat={(content) => {
             if (onApply) onApply(content);
             setShowAiHub(false);

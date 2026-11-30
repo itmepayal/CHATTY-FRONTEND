@@ -4,7 +4,6 @@ import {
   Bot,
   CheckCircle2,
   Cpu,
-  Image as ImageIcon,
   KeyRound,
   Mic,
   PauseCircle,
@@ -43,7 +42,6 @@ interface AiProvidersTabProps {
   provider: ProviderInfo;
   providerSummary: {
     textProvider?: string;
-    imageProvider?: string;
     voiceProvider?: string;
     callingCaptionProvider?: string;
     breakdown?: ProviderBreakdown[];
@@ -362,19 +360,6 @@ export const AiProvidersTab: React.FC<AiProvidersTabProps> = ({
           </div>
           <p className="text-xs text-base-content/65">
             Offline deterministic grammar, tone rewrite, and Hinglish translation engine used automatically as a resilient fallback when Gemini is unconfigured or unavailable.
-          </p>
-        </div>
-
-        <div className="admin-surface p-4 space-y-2">
-          <div className="flex items-center justify-between">
-            <span className="inline-flex items-center gap-2 text-xs font-bold text-base-content">
-              <ImageIcon className="size-4 text-secondary" />
-              Image Studio Provider
-            </span>
-            <AdminStatusBadge status="active" />
-          </div>
-          <p className="text-xs text-base-content/65">
-            {providerSummary.imageProvider || "Procedural SVG & DiceBear + Cloudinary URL transforms."} Zero external paid image token cost.
           </p>
         </div>
 

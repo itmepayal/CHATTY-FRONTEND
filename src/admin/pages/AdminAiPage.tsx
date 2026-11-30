@@ -7,7 +7,6 @@ import {
   Cpu,
   Gauge,
   History,
-  Image as ImageIcon,
   Layers,
   Mic,
   PauseCircle,
@@ -385,7 +384,6 @@ export const AdminAiPage: React.FC = () => {
   const trends = overview?.trends || [];
   const defaultQuotas = overview?.defaultQuotas || {
     text: 500,
-    images: 50,
     voiceMinutes: 60,
     analysis: 200,
   };
@@ -610,10 +608,10 @@ export const AdminAiPage: React.FC = () => {
           }}
         />
         <AdminStatCard
-          title="Media & Voice Studio"
-          value={`${(metrics.totalImageGenerations || 0).toLocaleString()} / ${(metrics.totalVoiceMinutes || 0).toLocaleString()}m`}
-          subtitle="Monthly images generated / voice mins"
-          icon={<ImageIcon className="size-5" />}
+          title="AI Voice Studio"
+          value={`${(metrics.totalVoiceMinutes || 0).toLocaleString()}m`}
+          subtitle="Monthly voice minutes"
+          icon={<Mic className="size-5" />}
           accent="secondary"
           onClick={() => setActiveTab("features")}
         />
@@ -713,7 +711,7 @@ export const AdminAiPage: React.FC = () => {
                   />
                 </div>
                 <p className="text-xs text-base-content/65 leading-relaxed">
-                  Chatty records exact input, output, and total token metrics whenever Gemini responses provide <span className="font-mono">usageMetadata</span>. Procedural SVG, DiceBear, internal moderation, and local linguistic engines consume zero LLM tokens.
+                  Chatty records exact input, output, and total token metrics whenever Gemini responses provide <span className="font-mono">usageMetadata</span>. Internal moderation and local linguistic engines consume zero LLM tokens.
                 </p>
               </div>
 

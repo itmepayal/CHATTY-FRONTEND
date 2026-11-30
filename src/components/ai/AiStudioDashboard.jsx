@@ -5,7 +5,6 @@ import {
   Zap,
   Wand2,
   PenTool,
-  Image as ImageIcon,
   Mic,
   Languages,
   CheckSquare,
@@ -18,7 +17,6 @@ import { AIToolCard } from "./AIToolCard";
 import { AIUsageCard } from "./AIUsageCard";
 import AssistantScreen from "./screens/AssistantScreen";
 import WritingScreen from "./screens/WritingScreen";
-import ImageScreen from "./screens/ImageScreen";
 import VoiceScreen from "./screens/VoiceScreen";
 import TranslationScreen from "./screens/TranslationScreen";
 import SummarizationScreen from "./screens/SummarizationScreen";
@@ -30,7 +28,10 @@ import SettingsScreen from "./screens/SettingsScreen";
 export const AiStudioDashboard = ({
   initialScreen = null,
   initialTab = null,
+  onClose = null,
   onInsertIntoChat = null,
+  sourceChatId = null,
+  sourceIsGroup = false,
 }) => {
   const [currentScreen, setCurrentScreen] = useState(initialScreen);
   const [currentTab, setCurrentTab] = useState(initialTab);
@@ -108,14 +109,6 @@ export const AiStudioDashboard = ({
       />
     );
   }
-  if (currentScreen === "image") {
-    return (
-      <ImageScreen
-        onBack={() => setCurrentScreen(null)}
-        onInsertIntoChat={onInsertIntoChat}
-      />
-    );
-  }
   if (currentScreen === "voice") {
     return (
       <VoiceScreen
@@ -144,7 +137,10 @@ export const AiStudioDashboard = ({
     return (
       <ProductivityScreen
         onBack={() => setCurrentScreen(null)}
+        initialTab={currentTab}
         onInsertIntoChat={onInsertIntoChat}
+        sourceChatId={sourceChatId}
+        sourceIsGroup={sourceIsGroup}
       />
     );
   }
@@ -160,6 +156,7 @@ export const AiStudioDashboard = ({
     return (
       <SearchScreen
         onBack={() => setCurrentScreen(null)}
+        onClose={onClose}
       />
     );
   }
@@ -167,6 +164,7 @@ export const AiStudioDashboard = ({
     return (
       <SettingsScreen
         onBack={() => setCurrentScreen(null)}
+        initialTab={currentTab}
       />
     );
   }
@@ -187,13 +185,6 @@ export const AiStudioDashboard = ({
       onClick: () => {
         setCurrentScreen("writing");
         setCurrentTab("rewrite");
-      },
-    },
-    {
-      label: "Generate Image",
-      icon: ImageIcon,
-      onClick: () => {
-        setCurrentScreen("image");
       },
     },
     {
@@ -226,11 +217,11 @@ export const AiStudioDashboard = ({
                 Chatty AI Studio
               </h1>
               <span className="badge badge-sm bg-primary/15 text-primary border border-primary/30 font-bold px-2 rounded-full">
-                82 Tools
+                {allTools.length} Tools
               </span>
             </div>
             <p className="text-xs text-base-content/65 mt-1 leading-relaxed">
-              Explore intelligent writing, creative image generation, voice synthesis, translations, and productivity automation.
+              Explore intelligent writing, voice synthesis, translations, and productivity automation.
             </p>
           </div>
 

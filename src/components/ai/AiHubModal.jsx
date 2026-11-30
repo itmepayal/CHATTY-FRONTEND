@@ -3,7 +3,7 @@ import { ModalLayout, ModalHeader, ModalBody } from "../chat-ui";
 import { Sparkles } from "lucide-react";
 import AiStudioDashboard from "./AiStudioDashboard";
 
-export const AiHubModal = ({ open, onClose, initialTab = null, onInsertIntoChat = null }) => {
+export const AiHubModal = ({ open, onClose, initialTab = null, onInsertIntoChat = null, sourceChatId = null, sourceIsGroup = false }) => {
   if (!open) return null;
 
   return (
@@ -27,6 +27,9 @@ export const AiHubModal = ({ open, onClose, initialTab = null, onInsertIntoChat 
         <div className="flex-1 min-h-0 overflow-hidden p-4 sm:p-6 bg-base-100">
           <AiStudioDashboard
             initialScreen={initialTab === "chat" ? "assistant" : initialTab}
+            onClose={onClose}
+            sourceChatId={sourceChatId}
+            sourceIsGroup={sourceIsGroup}
             onInsertIntoChat={(content) => {
               if (onInsertIntoChat) {
                 onInsertIntoChat(content);

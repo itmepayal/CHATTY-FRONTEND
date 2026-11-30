@@ -59,6 +59,7 @@ import {
   Bookmark,
   BarChart2,
   Gift,
+  Bell,
 } from "lucide-react";
 import { customToast } from "../toast";
 import EmojiPicker from "emoji-picker-react";
@@ -123,6 +124,7 @@ import ThreadPanel from "./thread/ThreadPanel.jsx";
 import PollCard from "./poll/PollCard.jsx";
 import CreatePollModal from "./poll/CreatePollModal.jsx";
 import SaveMessageModal from "./saved/SaveMessageModal.jsx";
+import SetReminderDialog from "../ai/SetReminderDialog.jsx";
 import ViewOnceMediaModal from "./viewOnce/ViewOnceMediaModal.jsx";
 import GiftPickerModal from "./gift/GiftPickerModal.jsx";
 import GiftMessageBubble from "./gift/GiftMessageBubble.jsx";
@@ -1485,6 +1487,7 @@ const ChatInput = () => {
         onTyping={handleTyping}
         onStopTyping={stopTyping}
         peerId={selectedUser?.id}
+        isGroup={false}
       />
 
       <AnimatePresence>
@@ -2335,6 +2338,7 @@ const ChatContainer = ({ onToggleInfo, isInfoOpen = false }) => {
   const [e2eeInfoOpen, setE2eeInfoOpen] = useState(false);
   const [savingMessage, setSavingMessage] = useState(null);
   const [viewOnceMessage, setViewOnceMessage] = useState(null);
+  const [reminderMessage, setReminderMessage] = useState(null);
 
   // my active live share in this chat (if any)
   const myLiveShare = Object.values(liveShares || {}).find(
@@ -2525,6 +2529,15 @@ const ChatContainer = ({ onToggleInfo, isInfoOpen = false }) => {
     clearTimeout(highlightTimer.current);
     highlightTimer.current = setTimeout(() => setHighlightId(null), 1600);
   }, []);
+
+  useEffect(() => {
+    const handleLocalSearchJump = (event) => {
+      const { messageId, chatType, chatId } = event.detail || {};
+      if (chatType === "direct" && String(chatId) === String(selectedUser?.id)) scrollToMessage(messageId);
+    };
+    window.addEventListener("chatty:jump-to-message", handleLocalSearchJump);
+    return () => window.removeEventListener("chatty:jump-to-message", handleLocalSearchJump);
+  }, [scrollToMessage, selectedUser?.id]);
 
   useEffect(() => () => clearTimeout(highlightTimer.current), []);
 
@@ -2866,6 +2879,7 @@ const ChatContainer = ({ onToggleInfo, isInfoOpen = false }) => {
           onClick={() => handleReply(msg)}
         />
       )}
+      {!f.isDeleted && msg.text && <MenuItem large={large} icon={Bell} label="Set reminder" onClick={() => { setReminderMessage(msg); closePopover(); }} />}
       {!f.isDeleted && (
         <MenuItem
           large={large}
@@ -3451,6 +3465,7 @@ const ChatContainer = ({ onToggleInfo, isInfoOpen = false }) => {
         </AnimatePresence>
 
         {/* Forward modal */}
+        {reminderMessage && <SetReminderDialog message={reminderMessage} sourceChatId={selectedUser?.id || selectedUser?._id} sourceChatType="direct" onClose={() => setReminderMessage(null)} />}
         <AnimatePresence>
           {forwardMsg && (
             <ForwardModal

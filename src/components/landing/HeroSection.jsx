@@ -32,7 +32,7 @@ import { RegistrationLink } from "../common/RegistrationLink";
 
 const CHAT_PATH = "/chat";
 
-const HeroPublicCta = () => (
+const HeroPublicCta = ({ label = "Get started — it’s free" }) => (
   <RegistrationLink
     as={BtnPrimary}
     to="/register"
@@ -51,7 +51,7 @@ const HeroPublicCta = () => (
       </BtnPrimary>
     }
   >
-    Get started — it&apos;s free
+    {label}
     <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
   </RegistrationLink>
 );
@@ -284,7 +284,7 @@ const PreviewStage = ({ reduceMotion }) => {
   );
 };
 
-export const HeroSection = ({ scrollTo, isLoggedIn = false }) => {
+export const HeroSection = ({ scrollTo, isLoggedIn = false, landingContent = null }) => {
   const reduceMotion = useReducedMotion();
 
   const gx = useMotionValue(0);
@@ -339,10 +339,10 @@ export const HeroSection = ({ scrollTo, isLoggedIn = false }) => {
                     <span className="absolute inline-flex size-full animate-ping rounded-full bg-primary-content opacity-70 motion-reduce:animate-none" />
                     <span className="relative inline-flex size-1.5 rounded-full bg-primary-content" />
                   </span>
-                  New
+                  {landingContent?.hero?.eyebrow || "New"}
                 </span>
                 <span className="truncate">
-                  Chats, groups &amp; AI — all in one place
+                  {landingContent?.information?.tagline || "Chats, groups & AI — all in one place"}
                 </span>
                 <span className="inline-flex size-5 shrink-0 items-center justify-center rounded-full bg-primary/20 transition-transform group-hover:translate-x-0.5">
                   <ArrowRight className="size-3" />
@@ -354,7 +354,7 @@ export const HeroSection = ({ scrollTo, isLoggedIn = false }) => {
               variants={heroItem}
               className="text-balance text-[2rem] font-extrabold leading-[1.1] tracking-tight min-[400px]:text-4xl sm:text-5xl sm:leading-[1.06] lg:text-6xl xl:text-7xl"
             >
-              Conversations that <GradientPhrase reduceMotion={reduceMotion} />
+              {landingContent?.hero?.title || <>Conversations that <GradientPhrase reduceMotion={reduceMotion} /></>}
             </motion.h1>
 
             <motion.div variants={heroItem}>
@@ -365,8 +365,7 @@ export const HeroSection = ({ scrollTo, isLoggedIn = false }) => {
               variants={heroItem}
               className="mx-auto mt-5 max-w-2xl text-pretty text-sm leading-relaxed text-base-content/65 sm:mt-6 sm:text-base lg:text-lg"
             >
-              One-to-one chats, group conversations and a built-in AI — wrapped
-              in beautiful themes and protected with two-factor authentication.
+              {landingContent?.hero?.description || "One-to-one chats, group conversations and a built-in AI — wrapped in beautiful themes and protected with two-factor authentication."}
             </motion.p>
 
             <motion.div
@@ -385,7 +384,7 @@ export const HeroSection = ({ scrollTo, isLoggedIn = false }) => {
                   <ArrowRight className="size-4 transition-transform group-hover:translate-x-0.5" />
                 </BtnPrimary>
               ) : (
-                <HeroPublicCta />
+                <HeroPublicCta label={landingContent?.hero?.primaryLabel || undefined} />
               )}
 
               <motion.button
@@ -396,7 +395,7 @@ export const HeroSection = ({ scrollTo, isLoggedIn = false }) => {
                 onClick={() => scrollTo("features")}
                 className="btn btn-outline btn-lg w-full gap-2 rounded-xl border-base-300 bg-base-100/60 text-sm backdrop-blur hover:border-primary/50 hover:bg-base-200 sm:w-auto sm:text-base"
               >
-                Explore features
+                {landingContent?.hero?.secondaryLabel || "Explore features"}
                 <ChevronDown className="size-4" />
               </motion.button>
             </motion.div>

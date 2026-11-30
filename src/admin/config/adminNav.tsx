@@ -20,6 +20,7 @@ import {
   UserCog,
   Settings,
   LifeBuoy,
+  FileEdit,
 } from "lucide-react";
 
 export interface AdminNavItem {
@@ -143,6 +144,13 @@ export const ADMIN_NAV_GROUPS: AdminNavGroup[] = [
   {
     section: "Platform Content",
     items: [
+      {
+        to: "/admin/landing",
+        label: "Landing Page",
+        keywords: "about chatty hero features cms content",
+        icon: <FileEdit className="size-4" />,
+        permission: "landing.content.read",
+      },
       {
         to: "/admin/gifts",
         label: "Gifts",

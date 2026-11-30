@@ -853,7 +853,7 @@ export const AdminSettingsPage: React.FC = () => {
               {
                 key: "aiAssistantEnabled" as const,
                 label: "AI Assistant Features",
-                desc: "Enables Gemini-backed smart replies, summarization, writing/voice/image AI tools, and live call captions.",
+                desc: "Enables Gemini-backed smart replies, summarization, writing/voice AI tools, and live call captions.",
                 icon: <Bot className="size-4" />,
               },
               {

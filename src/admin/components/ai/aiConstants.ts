@@ -44,7 +44,6 @@ export interface AiProviderHealthSnapshot {
 
 export interface AiQuotaLimits {
   text: number;
-  images: number;
   voiceMinutes: number;
   analysis: number;
 }
@@ -79,7 +78,6 @@ export interface AiUserQuotaRow {
   };
   month: string;
   textRequests: number;
-  imageGenerations: number;
   voiceMinutes: number;
   analysisRequests: number;
   quotaLimits: AiQuotaLimits;

@@ -254,7 +254,6 @@ export const AiLogsDiagnosticsTab: React.FC<AiLogsDiagnosticsTabProps> = ({
                 { label: "All Providers", value: "all" },
                 { label: "Gemini", value: "gemini" },
                 { label: "Local", value: "local" },
-                { label: "Cloudinary", value: "cloudinary" },
                 { label: "Internal", value: "internal" },
               ]}
             />
@@ -296,7 +295,7 @@ export const AiLogsDiagnosticsTab: React.FC<AiLogsDiagnosticsTabProps> = ({
         onPageChange={onPageChange}
         rowKey={(row) => String(row._id)}
         emptyTitle="No AI request logs match current filters"
-        emptyDescription="As users trigger Writing Studio, Assistant Chat, Search, Image Studio, Calling Captions, or Moderation checks, telemetry records appear here in real time."
+        emptyDescription="As users trigger Writing Studio, Assistant Chat, Search, Calling Captions, or Moderation checks, telemetry records appear here in real time."
       />
 
       {/* Safe Log Inspection Drawer */}

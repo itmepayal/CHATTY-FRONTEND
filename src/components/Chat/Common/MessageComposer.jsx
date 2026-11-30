@@ -131,6 +131,7 @@ const MessageComposer = forwardRef(function MessageComposer(
 
     // Peer metadata for reset
     peerId = null,
+    isGroup = false,
   },
   ref,
 ) {
@@ -982,6 +983,8 @@ const MessageComposer = forwardRef(function MessageComposer(
                 <AiAssist
                   text={text}
                   resetKey={peerId}
+                  peerId={peerId}
+                  isGroup={isGroup}
                   disabled={disabled}
                   onApply={(suggested) => {
                     setText?.(suggested);

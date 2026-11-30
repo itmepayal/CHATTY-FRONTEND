@@ -57,6 +57,7 @@ import {
   Bookmark,
   BarChart2,
   Gift,
+  Bell,
 } from "lucide-react";
 import { customToast } from "../toast";
 import EmojiPicker from "emoji-picker-react";
@@ -115,6 +116,7 @@ import StickerPicker from "../stickers/StickerPicker.jsx";
 import StickerMarketplaceModal from "../stickers/StickerMarketplaceModal.jsx";
 import StickerMessageBubble from "../stickers/StickerMessageBubble.jsx";
 import BadgePill from "../badges/BadgePill.jsx";
+import SetReminderDialog from "../ai/SetReminderDialog.jsx";
 
 const QUICK_REACTIONS = ["❤️", "😂", "👍", "😮", "😢", "🔥", "🎉", "👏"];
 
@@ -1829,6 +1831,8 @@ const GroupChatContainer = ({ onToggleInfo, onManage, isInfoOpen = false }) => {
   const isTouch = useIsTouch();
 
   const [text, setText] = useState("");
+  const [isSending, setIsSending] = useState(false);
+  const sendingRef = useRef(false);
   const [file, setFile] = useState(null);
   const [preview, setPreview] = useState("");
   const [showEmoji, setShowEmoji] = useState(false);
@@ -1860,6 +1864,7 @@ const GroupChatContainer = ({ onToggleInfo, onManage, isInfoOpen = false }) => {
   const [showSchedule, setShowSchedule] = useState(false);
   const [showScheduled, setShowScheduled] = useState(false);
   const [savingMessage, setSavingMessage] = useState(null);
+  const [reminderMessage, setReminderMessage] = useState(null);
   const [showCreatePoll, setShowCreatePoll] = useState(false);
   const [viewOnceMessage, setViewOnceMessage] = useState(null);
   const [showGiftModal, setShowGiftModal] = useState(false);
@@ -2064,6 +2069,15 @@ const GroupChatContainer = ({ onToggleInfo, onManage, isInfoOpen = false }) => {
       highlightTimer.current = setTimeout(() => setHighlightId(null), 2500);
     }
   }, []);
+
+  useEffect(() => {
+    const handleLocalSearchJump = (event) => {
+      const { messageId, chatType, chatId } = event.detail || {};
+      if (chatType === "group" && String(chatId) === String(selectedGroup?.id || selectedGroup?._id)) scrollToMessage(messageId);
+    };
+    window.addEventListener("chatty:jump-to-message", handleLocalSearchJump);
+    return () => window.removeEventListener("chatty:jump-to-message", handleLocalSearchJump);
+  }, [scrollToMessage, selectedGroup?.id, selectedGroup?._id]);
 
   useEffect(() => {
     if (replyingTo) requestAnimationFrame(() => textRef.current?.focus());
@@ -2901,6 +2915,7 @@ const GroupChatContainer = ({ onToggleInfo, onManage, isInfoOpen = false }) => {
 
   const handleSend = async (e) => {
     e?.preventDefault();
+    if (sendingRef.current) return;
 
     const activeMentions = extractActiveMentions(
       text,
@@ -2924,18 +2939,25 @@ const GroupChatContainer = ({ onToggleInfo, onManage, isInfoOpen = false }) => {
     }
 
     if (!text.trim() && !file) return;
+    sendingRef.current = true;
+    setIsSending(true);
     stopTyping();
     // The store encrypts the text (group key) before upload and never falls
     // back to plaintext. A video picked via the paperclip is detected inside
     // the store (attachment.type starts with "video/").
-    sendMessage({
-      text,
-      imageFile: fileIsImage ? file : null,
-      attachment: file && !fileIsImage ? file : null,
-      replyTo: replyingTo,
-      isViewOnce,
-      mentions: activeMentions,
-    });
+    try {
+      await sendMessage({
+        text,
+        imageFile: fileIsImage ? file : null,
+        attachment: file && !fileIsImage ? file : null,
+        replyTo: replyingTo,
+        isViewOnce,
+        mentions: activeMentions,
+      });
+    } finally {
+      sendingRef.current = false;
+      setIsSending(false);
+    }
     setIsViewOnce(false);
     setText("");
     setSelectedMentions([]);
@@ -3006,7 +3028,9 @@ const GroupChatContainer = ({ onToggleInfo, onManage, isInfoOpen = false }) => {
     if (wantsSend) {
       e.preventDefault();
       handleSend();
+      return true;
     }
+    return false;
   };
 
   const startRecording = () => {
@@ -3090,6 +3114,7 @@ const GroupChatContainer = ({ onToggleInfo, onManage, isInfoOpen = false }) => {
           onClick={() => handleReply(msg)}
         />
       )}
+      {!f.isDeleted && msg.text && <MenuItem large={large} icon={Bell} label="Set reminder" onClick={() => { setReminderMessage(msg); closePopover(); }} />}
       {!f.isDeleted && (
         <MenuItem
           large={large}
@@ -3535,6 +3560,7 @@ const GroupChatContainer = ({ onToggleInfo, onManage, isInfoOpen = false }) => {
             startRecording={startRecording}
             onStartVideoCamera={openVideoRecorder}
             onSubmit={handleSend}
+            disabled={isSending}
             enterToSend={enterToSend}
             onTyping={handleTyping}
             onStopTyping={stopTyping}
@@ -3982,6 +4008,7 @@ const GroupChatContainer = ({ onToggleInfo, onManage, isInfoOpen = false }) => {
           )}
 
           {/* Forward modal */}
+          {reminderMessage && <SetReminderDialog message={reminderMessage} sourceChatId={selectedGroup?.id || selectedGroup?._id} sourceChatType="group" onClose={() => setReminderMessage(null)} />}
           <AnimatePresence>
             {forwardMsg && (
               <ForwardModal
