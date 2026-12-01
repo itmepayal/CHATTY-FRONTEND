@@ -352,7 +352,8 @@ const RegisterForm = () => {
       customToast.error(backendMessage);
       if (
         error?.response?.status === 403 &&
-        (errCode === "REGISTRATION_DISABLED" || errCode === "REGISTRATION_CLOSED")
+        (errCode === "REGISTRATION_DISABLED" ||
+          errCode === "REGISTRATION_CLOSED")
       ) {
         usePlatformConfigStore.getState().setRegistrationDisabledFromResponse();
       }

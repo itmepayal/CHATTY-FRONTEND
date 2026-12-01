@@ -371,20 +371,6 @@ export const useAiStore = create((set, get) => ({
     }
   },
 
-  // Natural Language Search
-  searchWithAi: async (query, messages) => {
-    set({ isLoading: true, activeAction: "search" });
-    try {
-      const res = await axiosInstance.post("/ai/productivity/search", { query, messages });
-      return unwrap(res).matches || [];
-    } catch (e) {
-      toast.error(errorMessage(e));
-      return [];
-    } finally {
-      set({ isLoading: false, activeAction: null });
-    }
-  },
-
   // Personalization & Memory
   clearMemory: async () => {
     try {
