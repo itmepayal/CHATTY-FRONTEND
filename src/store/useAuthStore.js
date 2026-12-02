@@ -10,6 +10,7 @@ import { useAppearanceStore } from "./useAppearanceStore.js";
 import { useNotificationSettings } from "./useNotificationSettingsStore.js";
 import { initE2EE, clearE2EECache } from "../lib/e2ee.js";
 import { e2eeManager } from "../lib/e2ee/e2eeManager.js";
+import { clearDeviceCache } from "../lib/e2ee/e2eeDevice.js";
 import { SOCKET_URL } from "../config/env.config.js";
 import { resolvePostLoginDestination } from "../admin/utils/postLoginRedirect.ts";
 
@@ -841,6 +842,7 @@ export const useAuthStore = create((set, get) => ({
 
     socket.on("e2ee:device:rotated", ({ deviceId }) => {
       console.log("[e2ee] device rotated:", deviceId);
+      clearDeviceCache();
       window.dispatchEvent(
         new CustomEvent("chatty:device-rotated", { detail: { deviceId } }),
       );
@@ -848,6 +850,7 @@ export const useAuthStore = create((set, get) => ({
 
     socket.on("e2ee:device:registered", (data) => {
       console.log("[e2ee] device registered:", data?.deviceId);
+      clearDeviceCache();
       window.dispatchEvent(
         new CustomEvent("chatty:device-registered", { detail: data }),
       );

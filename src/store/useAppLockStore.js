@@ -20,13 +20,15 @@ import {
   loadLockoutState,
   saveLockoutState,
   getLockoutDurationSeconds,
-  isAppLockActiveSync,
   setAppLockActiveSync,
+  getBrowserDeviceId,
+  getStorageKeys,
 } from "../lib/appLockStorage.js";
 
 let lastActiveTime = Date.now();
 let listenerAttached = false;
 let lockoutTimer = null;
+let initEpoch = 0;
 
 export const useAppLockStore = create((set, get) => ({
   status: "inactive",
@@ -50,6 +52,7 @@ export const useAppLockStore = create((set, get) => ({
   },
 
   reset: () => {
+    initEpoch += 1;
     if (lockoutTimer) {
       clearInterval(lockoutTimer);
       lockoutTimer = null;
@@ -75,6 +78,7 @@ export const useAppLockStore = create((set, get) => ({
   },
 
   initAppLock: async (userPrivacy, currentUserId) => {
+    const myEpoch = ++initEpoch;
     let uid = currentUserId;
     if (!uid) {
       try {
@@ -83,6 +87,8 @@ export const useAppLockStore = create((set, get) => ({
         uid = authUser?._id ?? authUser?.id;
       } catch {}
     }
+
+    if (myEpoch !== initEpoch) return;
 
     if (!isValidUserId(uid)) {
       get().reset();
@@ -93,25 +99,20 @@ export const useAppLockStore = create((set, get) => ({
     set({ activeUserId: safeUid });
 
     const biometricsSupported = await isPlatformBiometricsAvailable();
+    if (myEpoch !== initEpoch) return;
     set({ biometricsSupported });
 
     const localConfig = loadLocalConfig(safeUid);
-    const serverEnabled = Boolean(userPrivacy?.appLockEnabled);
-    const syncActive = isAppLockActiveSync(safeUid);
 
-    // App Lock is configured if local config exists OR server privacy says it's enabled OR persisted active flag
+    // CRITICAL: Web App Lock state MUST be strictly browser/device-local.
+    // Never treat remote/account-wide privacy.appLockEnabled or orphan flags as enabling Web lock.
     const isConfigured = Boolean(
-      (localConfig?.enabled === true && localConfig?.verifier) ||
-      serverEnabled ||
-      syncActive,
+      localConfig?.enabled === true && localConfig?.verifier,
     );
 
-    if (isConfigured) {
-      setAppLockActiveSync(safeUid, true);
-    }
+    setAppLockActiveSync(safeUid, isConfigured);
 
-    const autoLockDuration =
-      localConfig?.timeout || userPrivacy?.appLockTimeout || "immediately";
+    const autoLockDuration = localConfig?.timeout || "immediately";
     const biometricsEnabled = Boolean(localConfig?.biometricsEnabled);
 
     // Check lockout state for this user
@@ -166,11 +167,60 @@ export const useAppLockStore = create((set, get) => ({
           }
         }
       };
+      const handleStorageSync = (e) => {
+        const state = get();
+        if (!isValidUserId(state.activeUserId)) return;
+        const { configKey, lockoutKey } = getStorageKeys(state.activeUserId);
+        if (e.key === configKey) {
+          const cfg = loadLocalConfig(state.activeUserId);
+          const active = Boolean(cfg?.enabled === true && cfg?.verifier);
+          if (!active) {
+            setSessionUnlocked(state.activeUserId, false);
+            set({
+              status: "inactive",
+              isConfigured: false,
+              isLocked: false,
+              isUnlockedThisSession: false,
+              biometricsEnabled: false,
+              autoLockDuration: "immediately",
+              unlockToken: null,
+            });
+          } else {
+            const timeoutSetting = cfg.timeout || "immediately";
+            const unlocked = isSessionUnlocked(
+              state.activeUserId,
+              timeoutSetting,
+            );
+            set({
+              status: "active",
+              isConfigured: true,
+              autoLockDuration: timeoutSetting,
+              biometricsEnabled: Boolean(cfg.biometricsEnabled),
+              isLocked: !unlocked,
+              isUnlockedThisSession: unlocked,
+            });
+          }
+        } else if (e.key === lockoutKey) {
+          const lo = loadLockoutState(state.activeUserId);
+          const rem = Math.ceil(
+            Math.max(0, lo.lockoutUntil - Date.now()) / 1000,
+          );
+          set({
+            failedAttempts: lo.failedAttempts,
+            lockoutUntil: lo.lockoutUntil,
+            remainingCooldownSeconds: rem,
+          });
+          if (rem > 0) {
+            get().startCooldownTimer(rem);
+          }
+        }
+      };
 
       window.addEventListener("mousemove", handleActivity, { passive: true });
       window.addEventListener("keydown", handleActivity, { passive: true });
       window.addEventListener("touchstart", handleActivity, { passive: true });
       document.addEventListener("visibilitychange", handleVisibilityChange);
+      window.addEventListener("storage", handleStorageSync);
     }
   },
 
@@ -206,27 +256,28 @@ export const useAppLockStore = create((set, get) => ({
       return false;
     }
 
-    try {
-      const res = await axiosInstance.post("/users/lock/verify", {
-        pin: enteredPin,
-        scope: "app",
-      });
+    // Preserve string representation (e.g. leading zeros "0123")
+    const pin =
+      typeof enteredPin === "string" ? enteredPin : String(enteredPin ?? "");
+    if (!/^\d{4,6}$/.test(pin)) {
+      toast.error("Please enter a valid 4 to 6 digit PIN.");
+      return false;
+    }
 
-      const unlockToken = res.data?.data?.unlockToken;
-      const autoLockDuration = get().autoLockDuration;
+    const deviceId = getBrowserDeviceId();
+    const localCfg = loadLocalConfig(activeUserId);
+    let localMatch = null;
+    if (localCfg?.verifier) {
+      localMatch = await verifyPinPbkdf2(pin, localCfg.verifier);
+    }
+
+    const completeLocalUnlock = (unlockToken = null) => {
+      const autoLockDuration =
+        localCfg?.timeout || get().autoLockDuration || "immediately";
       const timeoutMs = TIMEOUT_MS[autoLockDuration] ?? 0;
 
       setSessionUnlocked(activeUserId, true, timeoutMs);
       saveLockoutState(activeUserId, { failedAttempts: 0, lockoutUntil: 0 });
-
-      // Save/refresh local verifier for offline convenience
-      try {
-        const cfg = loadLocalConfig(activeUserId) || { enabled: true };
-        const { verifier } = await hashPinPbkdf2(enteredPin);
-        cfg.verifier = verifier;
-        saveLocalConfig(activeUserId, cfg);
-      } catch {}
-
       set({
         unlockToken,
         isLocked: false,
@@ -235,41 +286,10 @@ export const useAppLockStore = create((set, get) => ({
         lockoutUntil: 0,
         remainingCooldownSeconds: 0,
       });
-
-      // Synchronize with chat lock store
-      try {
-        const { useChatLockStore } = await import("./useChatLockStore.js");
-        useChatLockStore.setState((s) => ({
-          unlockTokens: { ...s.unlockTokens, app: unlockToken },
-        }));
-      } catch {}
-
       lastActiveTime = Date.now();
-      return true;
-    } catch (err) {
-      const status = err.response?.status;
-      if (status === 429) {
-        const remaining = err.response?.data?.remainingSeconds || 30;
-        get().startCooldownTimer(remaining);
-        toast.error(
-          `Too many failed attempts. Locked for ${remaining} seconds.`,
-        );
-        return false;
-      }
+    };
 
-      // Check local verifier fallback if offline / network error
-      if (!status || status >= 500) {
-        const cfg = loadLocalConfig(activeUserId);
-        if (cfg?.verifier) {
-          const isValid = await verifyPinPbkdf2(enteredPin, cfg.verifier);
-          if (isValid) {
-            setSessionUnlocked(activeUserId, true);
-            set({ isLocked: false, isUnlockedThisSession: true });
-            return true;
-          }
-        }
-      }
-
+    const recordFailedAttempt = () => {
       const newAttempts = get().failedAttempts + 1;
       const cooldownSecs = getLockoutDurationSeconds(newAttempts);
       const lockoutUntil =
@@ -294,6 +314,80 @@ export const useAppLockStore = create((set, get) => ({
             : "Incorrect PIN.",
         );
       }
+    };
+
+    // If this browser has a local PBKDF2 verifier and it rejects the PIN, fail immediately
+    if (localMatch === false) {
+      recordFailedAttempt();
+      return false;
+    }
+
+    try {
+      const res = await axiosInstance.post("/users/lock/verify", {
+        pin,
+        scope: "app",
+        deviceId,
+        platform: "web",
+      });
+
+      const unlockToken = res.data?.data?.unlockToken ?? null;
+      completeLocalUnlock(unlockToken);
+
+      // Ensure local PBKDF2 verifier exists for offline convenience
+      if (!localCfg?.verifier) {
+        try {
+          const cfg = localCfg || {
+            enabled: true,
+            timeout: get().autoLockDuration || "immediately",
+            biometricsEnabled: Boolean(get().biometricsEnabled),
+          };
+          const { verifier } = await hashPinPbkdf2(pin);
+          cfg.verifier = verifier;
+          saveLocalConfig(activeUserId, cfg);
+          setAppLockActiveSync(activeUserId, true);
+        } catch {}
+      }
+
+      // Synchronize with chat lock store
+      if (unlockToken) {
+        try {
+          const { useChatLockStore } = await import("./useChatLockStore.js");
+          useChatLockStore.setState((s) => ({
+            unlockTokens: { ...s.unlockTokens, app: unlockToken },
+          }));
+        } catch {}
+      }
+
+      return true;
+    } catch (err) {
+      const status = err.response?.status;
+      if (status === 429) {
+        const remaining = err.response?.data?.remainingSeconds || 30;
+        get().startCooldownTimer(remaining);
+        toast.error(
+          `Too many failed attempts. Locked for ${remaining} seconds.`,
+        );
+        return false;
+      }
+
+      // Offline / 5xx / unseeded device record (400): trust verified local PBKDF2 match
+      if (localMatch === true && (!status || status >= 500 || status === 400)) {
+        if (status === 400) {
+          // Best-effort sync this browser's device record on server without blocking unlock
+          axiosInstance
+            .post("/users/lock/setup", {
+              pin,
+              timeout: localCfg?.timeout || get().autoLockDuration || "immediately",
+              deviceId,
+              platform: "web",
+            })
+            .catch(() => {});
+        }
+        completeLocalUnlock(null);
+        return true;
+      }
+
+      recordFailedAttempt();
       return false;
     }
   },
@@ -346,6 +440,12 @@ export const useAppLockStore = create((set, get) => ({
 
   setupPin: async (pin, duration = "immediately") => {
     try {
+      const normalizedPin = typeof pin === "string" ? pin : String(pin ?? "");
+      if (!/^\d{4,6}$/.test(normalizedPin)) {
+        toast.error("PIN must be 4 to 6 digits.");
+        return false;
+      }
+
       let { activeUserId } = get();
       if (!isValidUserId(activeUserId)) {
         const { useAuthStore } = await import("./useAuthStore.js");
@@ -360,11 +460,18 @@ export const useAppLockStore = create((set, get) => ({
         }
       }
 
-      // 1. Call server setup FIRST
-      await axiosInstance.post("/users/lock/setup", { pin });
+      const deviceId = getBrowserDeviceId();
 
-      // 2. Hash PIN locally for device convenience
-      const { verifier } = await hashPinPbkdf2(pin);
+      // 1. Call device-scoped server setup FIRST
+      await axiosInstance.post("/users/lock/setup", {
+        pin: normalizedPin,
+        timeout: duration,
+        deviceId,
+        platform: "web",
+      });
+
+      // 2. Hash PIN locally for browser-local verification & offline unlock
+      const { verifier } = await hashPinPbkdf2(normalizedPin);
 
       const newConfig = {
         enabled: true,
@@ -378,7 +485,7 @@ export const useAppLockStore = create((set, get) => ({
       const timeoutMs = TIMEOUT_MS[duration] ?? 0;
       setSessionUnlocked(activeUserId, true, timeoutMs);
 
-      // 3. Update privacy store state
+      // 3. Update local privacy store state
       usePrivacyStore.setState((s) => ({
         privacy: {
           ...s.privacy,
@@ -409,20 +516,56 @@ export const useAppLockStore = create((set, get) => ({
     const { activeUserId } = get();
     if (!isValidUserId(activeUserId)) return false;
 
+    const curPin =
+      typeof currentPin === "string" ? currentPin : String(currentPin ?? "");
+    const nxtPin =
+      typeof newPin === "string" ? newPin : String(newPin ?? "");
+    if (!/^\d{4,6}$/.test(curPin) || !/^\d{4,6}$/.test(nxtPin)) {
+      toast.error("PIN must be 4 to 6 digits.");
+      return false;
+    }
+
+    const deviceId = getBrowserDeviceId();
+
     try {
-      // 1. Verify current PIN against server
-      await axiosInstance.post("/users/lock/verify", {
-        pin: currentPin,
-        scope: "app",
+      // 1. Verify current PIN locally first if available
+      const existingCfg = loadLocalConfig(activeUserId);
+      if (existingCfg?.verifier) {
+        const localOk = await verifyPinPbkdf2(curPin, existingCfg.verifier);
+        if (!localOk) {
+          toast.error("Current PIN is incorrect.");
+          return false;
+        }
+      }
+
+      // 2. Verify current PIN against server for this device
+      try {
+        await axiosInstance.post("/users/lock/verify", {
+          pin: curPin,
+          scope: "app",
+          deviceId,
+          platform: "web",
+        });
+      } catch (verifyErr) {
+        const st = verifyErr?.response?.status;
+        if (!(st === 400 && existingCfg?.verifier)) {
+          throw verifyErr;
+        }
+      }
+
+      // 3. Setup new PIN on server for this device
+      await axiosInstance.post("/users/lock/setup", {
+        pin: nxtPin,
+        timeout: existingCfg?.timeout || get().autoLockDuration || "immediately",
+        deviceId,
+        platform: "web",
       });
 
-      // 2. Setup new PIN on server
-      await axiosInstance.post("/users/lock/setup", { pin: newPin });
-
-      const { verifier } = await hashPinPbkdf2(newPin);
-      const cfg = loadLocalConfig(activeUserId) || { enabled: true };
+      const { verifier } = await hashPinPbkdf2(nxtPin);
+      const cfg = existingCfg || { enabled: true };
       cfg.verifier = verifier;
       saveLocalConfig(activeUserId, cfg);
+      setAppLockActiveSync(activeUserId, true);
       toast.success("PIN changed successfully.");
       return true;
     } catch (err) {
@@ -437,8 +580,31 @@ export const useAppLockStore = create((set, get) => ({
       const { activeUserId } = get();
       if (!isValidUserId(activeUserId)) return false;
 
-      // 1. Call server disable endpoint with step-up PIN
-      await axiosInstance.post("/users/lock/disable", { pin: enteredPin });
+      const pin =
+        typeof enteredPin === "string" ? enteredPin : String(enteredPin ?? "");
+      const existingCfg = loadLocalConfig(activeUserId);
+      if (existingCfg?.verifier) {
+        const localOk = await verifyPinPbkdf2(pin, existingCfg.verifier);
+        if (!localOk) {
+          toast.error("Incorrect PIN.");
+          return false;
+        }
+      }
+
+      const deviceId = getBrowserDeviceId();
+
+      // 1. Call device-scoped server disable endpoint with step-up PIN
+      try {
+        await axiosInstance.post("/users/lock/disable", {
+          pin,
+          deviceId,
+          platform: "web",
+        });
+      } catch (err) {
+        if (!(err?.response?.status === 400 && existingCfg?.verifier)) {
+          throw err;
+        }
+      }
 
       saveLocalConfig(activeUserId, null);
       setAppLockActiveSync(activeUserId, false);
@@ -448,7 +614,6 @@ export const useAppLockStore = create((set, get) => ({
         privacy: {
           ...s.privacy,
           appLockEnabled: false,
-          lockedChats: [],
         },
       }));
 
@@ -479,12 +644,18 @@ export const useAppLockStore = create((set, get) => ({
     const { activeUserId } = get();
     if (!isValidUserId(activeUserId)) return false;
 
-    const cfg = loadLocalConfig(activeUserId) || {};
+    const cfg = loadLocalConfig(activeUserId);
+    if (!cfg?.enabled || !cfg?.verifier) {
+      toast.error("Please configure an App Lock PIN first.");
+      return false;
+    }
+
     cfg.timeout = duration;
     saveLocalConfig(activeUserId, cfg);
 
     await usePrivacyStore.getState().setPrivacy({
       appLockTimeout: duration,
+      deviceId: getBrowserDeviceId(),
     });
 
     set({ autoLockDuration: duration });
@@ -526,43 +697,54 @@ export const useAppLockStore = create((set, get) => ({
 
   recoverWithPassword: async (password) => {
     try {
-      const res = await axiosInstance.post("/auth/verify-password", {
+      const deviceId = getBrowserDeviceId();
+      await axiosInstance.post("/users/lock/disable", {
         password,
+        deviceId,
+        platform: "web",
       });
-      if (res?.data?.data?.verified) {
-        const { activeUserId } = get();
-        if (isValidUserId(activeUserId)) {
-          saveLocalConfig(activeUserId, null);
-          saveLockoutState(activeUserId, {
-            failedAttempts: 0,
-            lockoutUntil: 0,
-          });
-          clearSessionUnlock(activeUserId);
-        }
 
-        await usePrivacyStore.getState().setPrivacy({
-          appLockEnabled: false,
-          appLockPinHash: null,
-        });
-
-        if (lockoutTimer) {
-          clearInterval(lockoutTimer);
-          lockoutTimer = null;
-        }
-
-        set({
-          isLocked: false,
-          isUnlockedThisSession: false,
-          isConfigured: false,
+      const { activeUserId } = get();
+      if (isValidUserId(activeUserId)) {
+        saveLocalConfig(activeUserId, null);
+        setAppLockActiveSync(activeUserId, false);
+        saveLockoutState(activeUserId, {
           failedAttempts: 0,
           lockoutUntil: 0,
-          remainingCooldownSeconds: 0,
         });
-
-        toast.success("App lock has been reset with your account password.");
-        return true;
+        clearSessionUnlock(activeUserId);
       }
-      return false;
+
+      usePrivacyStore.setState((s) => ({
+        privacy: {
+          ...s.privacy,
+          appLockEnabled: false,
+        },
+      }));
+
+      if (lockoutTimer) {
+        clearInterval(lockoutTimer);
+        lockoutTimer = null;
+      }
+
+      set({
+        unlockToken: null,
+        status: "inactive",
+        isLocked: false,
+        isUnlockedThisSession: false,
+        isConfigured: false,
+        failedAttempts: 0,
+        lockoutUntil: 0,
+        remainingCooldownSeconds: 0,
+      });
+
+      try {
+        const { useChatLockStore } = await import("./useChatLockStore.js");
+        useChatLockStore.getState().reset();
+      } catch {}
+
+      toast.success("App lock has been reset with your account password.");
+      return true;
     } catch (err) {
       const msg = err?.response?.data?.message || "Invalid account password.";
       toast.error(msg);

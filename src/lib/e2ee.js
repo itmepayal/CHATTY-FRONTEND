@@ -8,6 +8,10 @@ import {
   clearDeviceCache,
   touchDeviceActivity,
 } from "./e2ee/e2eeDevice.js";
+import {
+  getCachedPlaintext,
+  setCachedPlaintext,
+} from "./e2ee/e2eeKeyStore.js";
 import { customToast as toast } from "../components/toast/customToastService.js";
 
 const subtle = globalThis.crypto?.subtle;
@@ -40,8 +44,15 @@ export const b64 = (buf) => {
   return btoa(s);
 };
 
-export const unb64 = (str) =>
-  Uint8Array.from(atob(str), (c) => c.charCodeAt(0));
+export const unb64 = (str) => {
+  const clean = String(str || "")
+    .trim()
+    .replace(/-/g, "+")
+    .replace(/_/g, "/")
+    .replace(/\s+/g, "");
+  const padded = clean.padEnd(Math.ceil(clean.length / 4) * 4, "=");
+  return Uint8Array.from(atob(padded), (c) => c.charCodeAt(0));
+};
 
 const randomIv = () =>
   crypto.getRandomValues(new Uint8Array(CRYPTO_PARAMS.AES_GCM_IV_BYTES));
@@ -228,6 +239,7 @@ export const encryptFor = async (peerId, plaintext) => {
       userId: String(me.userId),
       deviceId: myDeviceId,
       publicKey: me.publicJwk,
+      keyVersion: me.version || 1,
     });
   }
 
@@ -271,12 +283,13 @@ export const encryptFor = async (peerId, plaintext) => {
         wrapKey,
         msgKeyRaw,
       );
-      // 4. envelope = { deviceId, userId, wrappedKey: "v2:" + base64(ephemeralPublicRaw) + ":" + base64(wrapped), iv }
+      // 4. envelope = { deviceId, userId, wrappedKey: "v2:" + base64(ephemeralPublicRaw) + ":" + base64(wrapped), iv, keyVersion }
       keyEnvelopes.push({
         deviceId: String(dev.deviceId),
         userId: String(dev.userId),
         wrappedKey: `v2:${ephemeralPublicB64}:${b64(wrapped)}`,
         iv: b64(wrapIv),
+        keyVersion: dev.keyVersion || 1,
       });
     } catch {
       // Continue wrapping for remaining devices if one fails
@@ -287,6 +300,9 @@ export const encryptFor = async (peerId, plaintext) => {
     text: b64(ct),
     iv: b64(msgIv),
     keyEnvelopes,
+    senderDeviceId: myDeviceId,
+    keyVersion: me.version || 1,
+    algorithm: "ECDH-P256-HKDF-AES-256-GCM",
   };
 };
 
@@ -295,12 +311,49 @@ export const decryptFrom = async (peerId, cipherB64, ivB64, message = null) => {
   touchDeviceActivity()?.catch?.(() => {});
   await e2eeManager.whenReady();
   const me = e2eeManager.me;
+  const myDeviceId = getDeviceId();
+  const envelopes = message?.keyEnvelopes || [];
+  const msgId = message?.id || message?._id || null;
+
   if (!me?.privateKey || e2eeManager.status !== E2EE_STATUS.READY) {
+    console.warn("[E2EE_DEBUG] decryptFrom aborted - not ready", {
+      messageId: msgId,
+      currentDeviceId: myDeviceId,
+      hasPrivateKey: Boolean(me?.privateKey),
+      status: e2eeManager.status,
+      messageKeyVersion: message?.keyVersion ?? null,
+      targetDeviceIds: envelopes.map((e) => e.deviceId),
+    });
     throw new Error("e2ee-not-ready");
   }
 
-  const myDeviceId = getDeviceId();
-  const envelopes = message?.keyEnvelopes || [];
+  if (msgId) {
+    const cachedPlain = getCachedPlaintext(me.userId, msgId);
+    if (typeof cachedPlain === "string") {
+      return cachedPlain;
+    }
+  }
+
+  // Collect active key + archived rotated private keys (keyHistory)
+  const candidateKeys = [
+    { version: me.version || 1, privateKey: me.privateKey },
+    ...((Array.isArray(me.keyHistory) ? [...me.keyHistory] : [])
+      .reverse()
+      .filter((k) => k?.privateKey)
+      .map((k) => ({ version: k.version || 1, privateKey: k.privateKey }))),
+  ];
+
+  // Temporary debug logging (strictly no private key material logged)
+  console.debug("[E2EE_DEBUG] decryptFrom attempt", {
+    messageId: msgId,
+    currentDeviceId: myDeviceId,
+    hasPrivateKey: Boolean(me.privateKey),
+    keyVersionsAvailable: candidateKeys.map((k) => k.version),
+    messageKeyVersion: message?.keyVersion ?? null,
+    targetDeviceIds: envelopes.map((e) => `${e.userId}:${e.deviceId}`),
+  });
+
+  const errors = [];
 
   // Take envelopes where userId === me.userId; try in order: my deviceId, "default", any other of mine
   if (Array.isArray(envelopes) && envelopes.length > 0) {
@@ -325,66 +378,104 @@ export const decryptFrom = async (peerId, cipherB64, ivB64, message = null) => {
     }
 
     for (const env of orderedEnvelopes) {
-      try {
-        let rawMsgKey = null;
+      const targetVersion = env.keyVersion ?? message?.keyVersion ?? null;
+      // Order private keys with matching keyVersion first, then remaining keyHistory
+      const orderedKeys = targetVersion
+        ? [
+            ...candidateKeys.filter((k) => k.version === targetVersion),
+            ...candidateKeys.filter((k) => k.version !== targetVersion),
+          ]
+        : candidateKeys;
 
-        // if wrappedKey starts with "v2:": import ephemeral public key (raw, ECDH curve), derive shared with my private key, unwrap
-        if (
-          typeof env.wrappedKey === "string" &&
-          env.wrappedKey.startsWith("v2:")
-        ) {
-          const parts = env.wrappedKey.split(":");
-          if (parts.length === 3) {
-            const ephemPubRaw = unb64(parts[1]);
-            const wrappedBytes = unb64(parts[2]);
-            const ephemPubKey = await importPublicRaw(ephemPubRaw);
-            const wrapKey = await deriveShared(me.privateKey, ephemPubKey);
-            rawMsgKey = await subtle.decrypt(
-              { name: "AES-GCM", iv: unb64(env.iv) },
-              wrapKey,
-              wrappedBytes,
-            );
-          }
-        } else {
-          // else (legacy envelope): old logic with sender identity public key
-          const isMyOwnMessage =
-            message?.senderId != null &&
-            String(message.senderId) === String(me.userId);
-          const senderUserId = isMyOwnMessage ? me.userId : peerId;
-          const senderPeer = await fetchPeer(senderUserId);
-          if (senderPeer?.key) {
-            const wrapKey = await deriveShared(me.privateKey, senderPeer.key);
-            rawMsgKey = await subtle.decrypt(
-              { name: "AES-GCM", iv: unb64(env.iv) },
-              wrapKey,
-              unb64(env.wrappedKey),
-            );
-          }
-        }
+      for (const keyEntry of orderedKeys) {
+        try {
+          let rawMsgKey = null;
 
-        if (rawMsgKey) {
-          const msgKey = await subtle.importKey(
-            "raw",
-            rawMsgKey,
-            "AES-GCM",
-            false,
-            ["decrypt"],
-          );
-          const pt = await subtle.decrypt(
-            { name: "AES-GCM", iv: unb64(ivB64) },
-            msgKey,
-            unb64(cipherB64),
-          );
-          return dec.decode(pt);
+          // if wrappedKey starts with "v2:": import ephemeral public key (raw, ECDH curve), derive shared with candidate private key, unwrap
+          if (
+            typeof env.wrappedKey === "string" &&
+            env.wrappedKey.startsWith("v2:")
+          ) {
+            const parts = env.wrappedKey.split(":");
+            if (parts.length === 3) {
+              const ephemPubRaw = unb64(parts[1]);
+              const wrappedBytes = unb64(parts[2]);
+              const ephemPubKey = await importPublicRaw(ephemPubRaw);
+              const wrapKey = await deriveShared(keyEntry.privateKey, ephemPubKey);
+              rawMsgKey = await subtle.decrypt(
+                { name: "AES-GCM", iv: unb64(env.iv) },
+                wrapKey,
+                wrappedBytes,
+              );
+            }
+          } else {
+            // else (legacy envelope): old logic with sender identity public key
+            const isMyOwnMessage =
+              message?.senderId != null &&
+              String(message.senderId) === String(me.userId);
+            const senderUserId = isMyOwnMessage ? me.userId : peerId;
+            const senderPeer = await fetchPeer(senderUserId);
+            if (senderPeer?.key) {
+              const wrapKey = await deriveShared(keyEntry.privateKey, senderPeer.key);
+              rawMsgKey = await subtle.decrypt(
+                { name: "AES-GCM", iv: unb64(env.iv) },
+                wrapKey,
+                unb64(env.wrappedKey),
+              );
+            }
+          }
+
+          if (rawMsgKey) {
+            const msgKey = await subtle.importKey(
+              "raw",
+              rawMsgKey,
+              "AES-GCM",
+              false,
+              ["decrypt"],
+            );
+            const pt = await subtle.decrypt(
+              { name: "AES-GCM", iv: unb64(ivB64) },
+              msgKey,
+              unb64(cipherB64),
+            );
+            const decoded = dec.decode(pt);
+            if (msgId) {
+              setCachedPlaintext(me.userId, msgId, decoded);
+            }
+            return decoded;
+          }
+        } catch (err) {
+          errors.push({
+            deviceId: env.deviceId,
+            keyVersion: keyEntry.version,
+            error: err?.message || String(err),
+          });
         }
-      } catch {
-        // Continue to next envelope on error
       }
     }
   }
 
-  // if all fail: legacy pairwise decrypt (pairKey) with one cache-clear retry
+  // if all fail: legacy pairwise decrypt (pairKey + historical keys) with one cache-clear retry
   const runPairwise = async () => {
+    const peer = await fetchPeer(peerId);
+    if (!peer?.key) throw new Error("peer-has-no-key");
+    for (const keyEntry of candidateKeys) {
+      try {
+        const key = await deriveShared(keyEntry.privateKey, peer.key);
+        const pt = await subtle.decrypt(
+          { name: "AES-GCM", iv: unb64(ivB64) },
+          key,
+          unb64(cipherB64),
+        );
+        return dec.decode(pt);
+      } catch (err) {
+        errors.push({
+          mode: "pairwise",
+          keyVersion: keyEntry.version,
+          error: err?.message || String(err),
+        });
+      }
+    }
     const key = await pairKey(peerId);
     const pt = await subtle.decrypt(
       { name: "AES-GCM", iv: unb64(ivB64) },
@@ -395,13 +486,31 @@ export const decryptFrom = async (peerId, cipherB64, ivB64, message = null) => {
   };
 
   try {
-    return await runPairwise();
-  } catch {
+    const plain = await runPairwise();
+    if (msgId) {
+      setCachedPlaintext(me.userId, msgId, plain);
+    }
+    return plain;
+  } catch (pairErr1) {
     peerCache.delete(String(peerId));
     sharedCache.delete(String(peerId));
     try {
-      return await runPairwise();
-    } catch {
+      const plain = await runPairwise();
+      if (msgId) {
+        setCachedPlaintext(me.userId, msgId, plain);
+      }
+      return plain;
+    } catch (pairErr2) {
+      console.error("[E2EE_DEBUG] decryptFrom failed", {
+        messageId: msgId,
+        currentDeviceId: myDeviceId,
+        hasPrivateKey: Boolean(me.privateKey),
+        keyVersionsAvailable: candidateKeys.map((k) => k.version),
+        messageKeyVersion: message?.keyVersion ?? null,
+        targetDeviceIds: envelopes.map((e) => e.deviceId),
+        attemptErrors: errors.slice(0, 6),
+        finalError: pairErr2?.message || pairErr1?.message || String(pairErr2),
+      });
       // Check if message had envelopes but not for this user/device
       if (Array.isArray(envelopes) && envelopes.length > 0) {
         const hasMyEnvelope = envelopes.some(

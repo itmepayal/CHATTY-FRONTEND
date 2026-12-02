@@ -5,6 +5,45 @@
 
 const STORAGE_KEY_PREFIX = "chatty:app_lock";
 export const SESSION_UNLOCKED_KEY = "chatty:app_unlocked";
+const DEVICE_ID_STORAGE_KEY = "chatty:device_id";
+let memoryFallbackDeviceId = null;
+
+function generateUuidV4() {
+  if (typeof globalThis !== "undefined" && globalThis.crypto?.randomUUID) {
+    return globalThis.crypto.randomUUID();
+  }
+  if (typeof globalThis !== "undefined" && globalThis.crypto?.getRandomValues) {
+    const bytes = new Uint8Array(16);
+    globalThis.crypto.getRandomValues(bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    const hex = Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
+    return `${hex.slice(0, 8)}-${hex.slice(8, 12)}-${hex.slice(12, 16)}-${hex.slice(16, 20)}-${hex.slice(20)}`;
+  }
+  return `web-${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 12)}`;
+}
+
+/**
+ * Stable per-browser device identifier used to isolate device-specific App Lock state
+ * from mobile or other browser instances.
+ */
+export function getBrowserDeviceId() {
+  try {
+    if (typeof localStorage !== "undefined") {
+      const existing = localStorage.getItem(DEVICE_ID_STORAGE_KEY);
+      if (existing && /^[A-Za-z0-9._:-]{8,128}$/.test(existing.trim())) {
+        return existing.trim();
+      }
+      const created = generateUuidV4();
+      localStorage.setItem(DEVICE_ID_STORAGE_KEY, created);
+      return created;
+    }
+  } catch {}
+  if (!memoryFallbackDeviceId) {
+    memoryFallbackDeviceId = generateUuidV4();
+  }
+  return memoryFallbackDeviceId;
+}
 
 export const TIMEOUT_MS = {
   immediately: 0,
@@ -71,11 +110,10 @@ export function isAppLockActiveSync(userId) {
     return false;
   }
   try {
-    const uid = String(userId).trim();
-    const flag = localStorage.getItem(`${STORAGE_KEY_PREFIX}:active:${uid}`);
-    if (flag === "true") return true;
+    // Device-local lock MUST require an actual local verifier in this browser.
+    // Never activate lock from an orphaned ":active:" flag or remote device setting.
     const cfg = loadLocalConfig(userId);
-    return Boolean(cfg?.enabled);
+    return Boolean(cfg?.enabled === true && cfg?.verifier);
   } catch {
     return false;
   }
@@ -89,7 +127,12 @@ export function setAppLockActiveSync(userId, active) {
     const uid = String(userId).trim();
     const key = `${STORAGE_KEY_PREFIX}:active:${uid}`;
     if (active) {
-      localStorage.setItem(key, "true");
+      const cfg = loadLocalConfig(userId);
+      if (cfg?.enabled === true && cfg?.verifier) {
+        localStorage.setItem(key, "true");
+      } else {
+        localStorage.removeItem(key);
+      }
     } else {
       localStorage.removeItem(key);
     }
@@ -154,9 +197,11 @@ export function clearUserLockConfig(userId) {
     return;
   }
   try {
+    const uid = String(userId).trim();
     const { configKey, lockoutKey } = getStorageKeys(userId);
     if (configKey) localStorage.removeItem(configKey);
     if (lockoutKey) localStorage.removeItem(lockoutKey);
+    localStorage.removeItem(`${STORAGE_KEY_PREFIX}:active:${uid}`);
     clearSessionUnlock(userId);
   } catch (err) {
     console.error("[appLock] clearUserLockConfig error:", err);
@@ -215,6 +260,16 @@ export function sanitizeLegacyLockStorage() {
     if (typeof localStorage === "undefined") return;
     localStorage.removeItem(`${STORAGE_KEY_PREFIX}:config:default`);
     localStorage.removeItem(`${STORAGE_KEY_PREFIX}:lockout:default`);
+    const activePrefix = `${STORAGE_KEY_PREFIX}:active:`;
+    for (let i = localStorage.length - 1; i >= 0; i -= 1) {
+      const k = localStorage.key(i);
+      if (k && k.startsWith(activePrefix)) {
+        const uid = k.slice(activePrefix.length);
+        if (!loadLocalConfig(uid)) {
+          localStorage.removeItem(k);
+        }
+      }
+    }
     if (typeof sessionStorage !== "undefined") {
       sessionStorage.removeItem(SESSION_UNLOCKED_KEY);
     }

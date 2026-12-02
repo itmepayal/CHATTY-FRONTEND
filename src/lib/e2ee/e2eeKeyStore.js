@@ -106,14 +106,14 @@ export const getKeyRecord = async (userId) => {
 };
 
 /**
- * Persists a user's identity record into IndexedDB.
+ * Persists a user's identity record into IndexedDB, preserving keyHistory for rotated keys.
  * Requires privateKey to be a CryptoKey (preferably extractable: false).
  * @param {string} userId - Authenticated user ID.
- * @param {{ privateKey: CryptoKey, publicJwk: object, version?: number }} record
+ * @param {{ privateKey: CryptoKey, publicJwk: object, version?: number, keyHistory?: Array, overwriteHistory?: boolean }} record
  */
 export const saveKeyRecord = async (
   userId,
-  { privateKey, publicJwk, version = 1 },
+  { privateKey, publicJwk, version = 1, keyHistory, overwriteHistory = false },
 ) => {
   if (!userId) throw new Error("userId is required to persist keys.");
   if (!privateKey) throw new Error("privateKey CryptoKey is required.");
@@ -122,7 +122,14 @@ export const saveKeyRecord = async (
   }
 
   const uid = String(userId);
+  const existing = overwriteHistory ? null : await getKeyRecord(uid).catch(() => null);
   const db = await getDatabase();
+
+  const mergedHistory = Array.isArray(keyHistory)
+    ? [...keyHistory]
+    : Array.isArray(existing?.keyHistory)
+      ? [...existing.keyHistory]
+      : [];
 
   const recordToStore = {
     userId: uid,
@@ -134,6 +141,7 @@ export const saveKeyRecord = async (
       y: publicJwk.y,
     },
     version,
+    keyHistory: mergedHistory,
     updatedAt: new Date().toISOString(),
   };
 
@@ -146,6 +154,123 @@ export const saveKeyRecord = async (
     tx.onerror = () => reject(tx.error);
     tx.onabort = () => reject(new Error("IndexedDB transaction was aborted."));
   });
+};
+
+/**
+ * Rotates the user's active device key while archiving the previous key into keyHistory.
+ */
+export const rotateKeyRecord = async (
+  userId,
+  { privateKey, publicJwk, nextVersion },
+) => {
+  if (!userId) throw new Error("userId is required to rotate keys.");
+  const uid = String(userId);
+  const existing = await getKeyRecord(uid).catch(() => null);
+  const prevHistory = Array.isArray(existing?.keyHistory) ? [...existing.keyHistory] : [];
+
+  if (existing?.privateKey && existing?.publicJwk) {
+    const prevVersion = existing.version || 1;
+    const alreadyArchived = prevHistory.some(
+      (h) =>
+        h.version === prevVersion &&
+        h.publicJwk?.x === existing.publicJwk.x &&
+        h.publicJwk?.y === existing.publicJwk.y,
+    );
+    if (!alreadyArchived) {
+      prevHistory.push({
+        version: prevVersion,
+        privateKey: existing.privateKey,
+        publicJwk: existing.publicJwk,
+        createdAt: existing.updatedAt || new Date().toISOString(),
+      });
+    }
+  }
+
+  const resolvedVersion =
+    typeof nextVersion === "number" && nextVersion >= 1
+      ? nextVersion
+      : (existing?.version || 1) + 1;
+
+  return saveKeyRecord(uid, {
+    privateKey,
+    publicJwk,
+    version: resolvedVersion,
+    keyHistory: prevHistory,
+    overwriteHistory: true,
+  });
+};
+
+const PLAINTEXT_CACHE_PREFIX = "chatty_e2ee_plaintext_";
+const MAX_LOCAL_PLAINTEXT_CACHE = 500;
+const memoryPlaintextCache = new Map();
+
+export const getCachedPlaintext = (userId, messageId) => {
+  if (!userId || !messageId) return null;
+  const uid = String(userId);
+  const mid = String(messageId);
+  const memKey = `${uid}:${mid}`;
+  if (memoryPlaintextCache.has(memKey)) {
+    return memoryPlaintextCache.get(memKey);
+  }
+  try {
+    if (typeof localStorage !== "undefined") {
+      const raw = localStorage.getItem(`${PLAINTEXT_CACHE_PREFIX}${uid}`);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === "object" && typeof parsed[mid] === "string") {
+          memoryPlaintextCache.set(memKey, parsed[mid]);
+          return parsed[mid];
+        }
+      }
+    }
+  } catch {
+    // ignore storage read issues
+  }
+  return null;
+};
+
+export const setCachedPlaintext = (userId, messageId, plaintext) => {
+  if (!userId || !messageId || typeof plaintext !== "string") return;
+  const uid = String(userId);
+  const mid = String(messageId);
+  memoryPlaintextCache.set(`${uid}:${mid}`, plaintext);
+  try {
+    if (typeof localStorage !== "undefined") {
+      const key = `${PLAINTEXT_CACHE_PREFIX}${uid}`;
+      const raw = localStorage.getItem(key);
+      const map = raw ? JSON.parse(raw) : {};
+      const next = map && typeof map === "object" ? map : {};
+      delete next[mid];
+      next[mid] = plaintext;
+      const keys = Object.keys(next);
+      if (keys.length > MAX_LOCAL_PLAINTEXT_CACHE) {
+        for (const oldKey of keys.slice(0, keys.length - MAX_LOCAL_PLAINTEXT_CACHE)) {
+          delete next[oldKey];
+        }
+      }
+      localStorage.setItem(key, JSON.stringify(next));
+    }
+  } catch {
+    // ignore quota issues
+  }
+};
+
+export const clearPlaintextCache = (userId) => {
+  if (!userId) {
+    memoryPlaintextCache.clear();
+    return;
+  }
+  const uid = String(userId);
+  for (const k of [...memoryPlaintextCache.keys()]) {
+    if (k.startsWith(`${uid}:`)) memoryPlaintextCache.delete(k);
+  }
+  try {
+    if (typeof localStorage !== "undefined") {
+      localStorage.removeItem(`${PLAINTEXT_CACHE_PREFIX}${uid}`);
+    }
+  } catch {
+    // ignore
+  }
 };
 
 /**

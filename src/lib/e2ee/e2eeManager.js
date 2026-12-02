@@ -7,7 +7,9 @@ import {
 import {
   getKeyRecord,
   saveKeyRecord,
+  rotateKeyRecord,
   deleteKeyRecord,
+  clearPlaintextCache,
   generateRecoveryKey,
   saveRecoveryKey,
   getRecoveryKey,
@@ -30,6 +32,7 @@ import {
   updateE2EEBackupApi,
   resetE2EEIdentityApi,
   getUserPublicKeyApi,
+  getRegisteredDevicesApi,
   requestDeviceLinkApi,
   getDeviceLinkStatusApi,
   lookupPendingLinkSessionApi,
@@ -224,17 +227,38 @@ class E2EEManager {
           localRecord?.privateKey?.algorithm?.name === "ECDH";
 
         if (isLocalKeyValid && localRecord?.publicJwk) {
-          // Verify that local public key matches server registered public key
+          // Verify that local public key matches either the server account key OR this device's rotated key
           const registered = await getUserPublicKeyApi(uid);
           const serverKey = registered?.publicKey;
+          const history = Array.isArray(localRecord.keyHistory)
+            ? localRecord.keyHistory
+            : [];
 
-          if (serverKey && publicKeysMatch(localRecord.publicJwk, serverKey)) {
-            // Exact match: user identity is fully verified and READY
+          let matched = Boolean(serverKey && publicKeysMatch(localRecord.publicJwk, serverKey));
+          if (!matched && history.some((h) => serverKey && publicKeysMatch(h?.publicJwk, serverKey))) {
+            matched = true;
+          }
+          if (!matched) {
+            try {
+              const serverDevices = await getRegisteredDevicesApi();
+              const myDevId = getDeviceId();
+              const myDev = serverDevices.find((d) => d.deviceId === myDevId && !d.isRevoked);
+              if (myDev?.publicKey && publicKeysMatch(localRecord.publicJwk, myDev.publicKey)) {
+                matched = true;
+              }
+            } catch {
+              // ignore network fallback error
+            }
+          }
+
+          if (matched || !serverKey) {
+            // Verified: user identity is READY (preserving keyHistory for pre-rotation decryption)
             this.me = {
               userId: uid,
               privateKey: localRecord.privateKey,
               publicJwk: localRecord.publicJwk,
               version: localRecord.version || 1,
+              keyHistory: history,
             };
 
             // Check if user has acknowledged/saved their recovery key
@@ -594,18 +618,26 @@ class E2EEManager {
       ["deriveBits"],
     );
     const publicJwk = await crypto.subtle.exportKey("jwk", pair.publicKey);
-    await rotateDeviceApi({
+    const res = await rotateDeviceApi({
       deviceId: currentDeviceId,
       newPublicKey: publicJwk,
       deviceName: getDeviceName(),
     });
-    this.me.privateKey = pair.privateKey;
-    this.me.publicJwk = publicJwk;
-    await saveKeyRecord(this.currentUserId, {
+    const nextVersion =
+      typeof res?.keyVersion === "number" && res.keyVersion >= 1
+        ? res.keyVersion
+        : (this.me.version || 1) + 1;
+
+    const updatedRecord = await rotateKeyRecord(this.currentUserId, {
       privateKey: pair.privateKey,
       publicJwk,
-      version: this.me.version,
+      nextVersion,
     });
+
+    this.me.privateKey = pair.privateKey;
+    this.me.publicJwk = publicJwk;
+    this.me.version = updatedRecord.version;
+    this.me.keyHistory = updatedRecord.keyHistory || [];
     clearDeviceCache();
     this.notify();
     return this.me;
@@ -793,7 +825,7 @@ class E2EEManager {
     };
 
     // 5. Persist non-extractable identity in IndexedDB
-    await saveKeyRecord(uid, {
+    const saved = await saveKeyRecord(uid, {
       privateKey: nonExtractablePrivateKey,
       publicJwk,
       version: 1,
@@ -811,7 +843,8 @@ class E2EEManager {
       userId: uid,
       privateKey: nonExtractablePrivateKey,
       publicJwk,
-      version: 1,
+      version: saved?.version || 1,
+      keyHistory: saved?.keyHistory || [],
     };
 
     try {
@@ -1018,6 +1051,7 @@ class E2EEManager {
 
     // 2. Delete local keys from IndexedDB
     await deleteKeyRecord(uid);
+    clearPlaintextCache(uid);
 
     // 3. Clear in-memory identity
     this.me = null;
@@ -1038,6 +1072,7 @@ class E2EEManager {
     if (uid) {
       try {
         await deleteKeyRecord(uid);
+        clearPlaintextCache(uid);
       } catch (err) {
         console.warn(
           "[e2eeManager] Error deleting key record on remote reset:",

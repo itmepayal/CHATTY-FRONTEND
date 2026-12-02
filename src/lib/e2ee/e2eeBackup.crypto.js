@@ -25,7 +25,13 @@ export const bufToB64 = (buf) => {
 
 export const b64ToBuf = (b64Str) => {
   try {
-    const binary = atob(b64Str.trim());
+    const clean = String(b64Str || "")
+      .trim()
+      .replace(/-/g, "+")
+      .replace(/_/g, "/")
+      .replace(/\s+/g, "");
+    const padded = clean.padEnd(Math.ceil(clean.length / 4) * 4, "=");
+    const binary = atob(padded);
     return Uint8Array.from(binary, (char) => char.charCodeAt(0));
   } catch {
     throw new E2EEBackupCorruptedError("Invalid base64 encoding in backup envelope.");

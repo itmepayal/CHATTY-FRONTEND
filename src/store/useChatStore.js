@@ -313,16 +313,17 @@ export const useChatStore = create((set, get) => {
         let cipherText = msg.text;
         let cipherIv = null;
         let envelopes = [];
+        let encResult = null;
 
         try {
           const isReady = await e2eeReady();
           if (isReady) {
-            const enc = await encryptFor(msg.receiverId, msg.text);
-            if (enc?.text && enc?.iv) {
+            encResult = await encryptFor(msg.receiverId, msg.text);
+            if (encResult?.text && encResult?.iv) {
               isEncrypted = true;
-              cipherText = enc.text;
-              cipherIv = enc.iv;
-              envelopes = enc.keyEnvelopes || [];
+              cipherText = encResult.text;
+              cipherIv = encResult.iv;
+              envelopes = encResult.keyEnvelopes || [];
             }
           } else {
             throw new Error("e2ee-not-ready");
@@ -342,6 +343,15 @@ export const useChatStore = create((set, get) => {
           formData.append("text", cipherText);
           formData.append("iv", cipherIv);
           formData.append("encrypted", "true");
+          if (encResult?.senderDeviceId) {
+            formData.append("senderDeviceId", String(encResult.senderDeviceId));
+          }
+          if (encResult?.keyVersion) {
+            formData.append("keyVersion", String(encResult.keyVersion));
+          }
+          if (encResult?.algorithm) {
+            formData.append("algorithm", String(encResult.algorithm));
+          }
           if (Array.isArray(envelopes) && envelopes.length > 0) {
             formData.append("keyEnvelopes", JSON.stringify(envelopes));
           }
@@ -1995,6 +2005,9 @@ export const useChatStore = create((set, get) => {
             iv: enc.iv,
             encrypted: true,
             keyEnvelopes: enc.keyEnvelopes,
+            ...(enc.senderDeviceId ? { senderDeviceId: enc.senderDeviceId } : {}),
+            ...(enc.keyVersion ? { keyVersion: enc.keyVersion } : {}),
+            ...(enc.algorithm ? { algorithm: enc.algorithm } : {}),
           };
         } else {
           payload = {
@@ -2226,6 +2239,9 @@ export const useChatStore = create((set, get) => {
           encrypted: true,
           scheduledFor,
           keyEnvelopes: enc.keyEnvelopes,
+          ...(enc.senderDeviceId ? { senderDeviceId: enc.senderDeviceId } : {}),
+          ...(enc.keyVersion ? { keyVersion: enc.keyVersion } : {}),
+          ...(enc.algorithm ? { algorithm: enc.algorithm } : {}),
           clientRequestId,
         });
         toast.success("Message scheduled");
@@ -2725,6 +2741,9 @@ export const useChatStore = create((set, get) => {
               text: enc.text,
               iv: enc.iv,
               keyEnvelopes: enc.keyEnvelopes || [],
+              ...(enc.senderDeviceId ? { senderDeviceId: enc.senderDeviceId } : {}),
+              ...(enc.keyVersion ? { keyVersion: enc.keyVersion } : {}),
+              ...(enc.algorithm ? { algorithm: enc.algorithm } : {}),
               encrypted: true,
               e2ee: true,
             };

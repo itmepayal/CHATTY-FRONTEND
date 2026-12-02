@@ -1864,7 +1864,14 @@ const MessageRow = memo(function MessageRow({
                     <div className="flex flex-col gap-1 text-xs py-0.5">
                       <p className="flex items-center gap-1.5 font-medium text-error">
                         <Lock className="size-3.5 shrink-0" />
-                        <span>{m.decryptError || "Decryption failed"}</span>
+                        <span>
+                          {!m.decryptError ||
+                          m.decryptError === "Decryption failed" ||
+                          m.decryptError === "MESSAGE_DECRYPTION_FAILED" ||
+                          m.decryptError === "DECRYPTION_KEY_UNAVAILABLE"
+                            ? "Unable to decrypt on this device"
+                            : m.decryptError}
+                        </span>
                       </p>
                       <button
                         type="button"

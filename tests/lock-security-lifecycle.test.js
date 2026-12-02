@@ -1,6 +1,29 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
+import { register } from "node:module";
+import esbuild from "esbuild";
 
+const esbuildUrl = import.meta.resolve("esbuild");
+// Strip TypeScript syntax for transitive .ts imports (e.g. postLoginRedirect.ts) under Node ESM
+const tsLoaderSource = `
+import fs from "node:fs";
+import { fileURLToPath } from "node:url";
+import esbuild from ${JSON.stringify(esbuildUrl)};
+export async function load(url, context, nextLoad) {
+  if (url.endsWith(".ts")) {
+    const code = fs.readFileSync(fileURLToPath(url), "utf8");
+    const out = esbuild.transformSync(code, { loader: "ts", format: "esm" });
+    return { format: "module", source: out.code, shortCircuit: true };
+  }
+  return nextLoad(url, context);
+}
+`;
+register(`data:text/javascript;base64,${Buffer.from(tsLoaderSource).toString("base64")}`, import.meta.url);
+
+// Track window event listeners so multi-tab storage sync can be tested
+const windowListeners = new Map();
 // Setup browser mocks
 class MockStorage {
   constructor() {
@@ -29,9 +52,18 @@ class MockStorage {
 globalThis.localStorage = new MockStorage();
 globalThis.sessionStorage = new MockStorage();
 globalThis.window = {
-  addEventListener: () => {},
-  removeEventListener: () => {},
-  dispatchEvent: () => {},
+  addEventListener: (ev, fn) => {
+    if (!windowListeners.has(ev)) windowListeners.set(ev, new Set());
+    windowListeners.get(ev).add(fn);
+  },
+  removeEventListener: (ev, fn) => {
+    windowListeners.get(ev)?.delete(fn);
+  },
+  dispatchEvent: (event) => {
+    for (const fn of windowListeners.get(event?.type) || []) {
+      fn(event);
+    }
+  },
   location: { hostname: "localhost" },
   focus: () => {},
 };
@@ -42,7 +74,7 @@ globalThis.document = {
   hasFocus: () => true,
 };
 
-import {
+const {
   loadLocalConfig,
   saveLocalConfig,
   clearUserLockConfig,
@@ -53,21 +85,27 @@ import {
   sanitizeLegacyLockStorage,
   isAppLockActiveSync,
   setAppLockActiveSync,
-} from "../src/lib/appLockStorage.js";
-import {
+  getBrowserDeviceId,
+  getStorageKeys,
+} = await import("../src/lib/appLockStorage.js");
+const {
   bufToBase64Url,
   base64UrlToBuf,
   hashPinPbkdf2,
-} from "../src/lib/appLockCrypto.js";
-import { useAppLockStore } from "../src/store/useAppLockStore.js";
-import { usePrivacyStore, DEFAULT_PRIVACY } from "../src/store/usePrivacyStore.js";
-import { useChatLockStore } from "../src/store/useChatLockStore.js";
-import { useChatStore } from "../src/store/useChatStore.js";
-import {
+  verifyPinPbkdf2,
+} = await import("../src/lib/appLockCrypto.js");
+const { useAppLockStore } = await import("../src/store/useAppLockStore.js");
+const { usePrivacyStore, DEFAULT_PRIVACY } = await import("../src/store/usePrivacyStore.js");
+const { useChatLockStore } = await import("../src/store/useChatLockStore.js");
+const { useChatStore } = await import("../src/store/useChatStore.js");
+const {
   showDesktopNotification,
   handleIncomingMessage,
-} from "../src/services/notificationService.js";
-import { axiosInstance } from "../src/lib/axios.js";
+} = await import("../src/services/notificationService.js");
+const { axiosInstance } = await import("../src/lib/axios.js");
+void fs;
+void fileURLToPath;
+void esbuild;
 
 test("Lock Security Lifecycle & Automatic Activation Prevention Suite", async (t) => {
   let mockServerConfig = {
@@ -156,12 +194,12 @@ test("Lock Security Lifecycle & Automatic Activation Prevention Suite", async (t
         }
       }
       if (url.includes("/lock/disable")) {
-        if (body.pin === mockServerConfig.pin) {
+        if (body.password === "SecretPassword1!" || body.pin === mockServerConfig.pin) {
           mockServerConfig.appLockEnabled = false;
           return { data: { status: "success" } };
         }
-        const err = new Error("Incorrect PIN");
-        err.response = { status: 401, data: { message: "Incorrect PIN" } };
+        const err = new Error("Incorrect credential");
+        err.response = { status: 401, data: { message: "Incorrect PIN or password" } };
         throw err;
       }
       return origPost ? origPost(url, body) : { data: {} };
@@ -525,34 +563,33 @@ test("Lock Security Lifecycle & Automatic Activation Prevention Suite", async (t
     );
   });
 
-  await t.test("16. Secondary device fail-open prevention: Server lock state is authoritative", async () => {
+  await t.test("16. Cross-platform isolation: mobile App Lock never locks browser without local config", async () => {
     const userX = "user_multi_device_sec";
-    // Device 2 has fresh storage (no local verifier in localStorage)
+    // Browser has fresh storage (no local verifier in localStorage)
     const device2LocalStorage = new MockStorage();
     const savedLocalStorage = globalThis.localStorage;
     globalThis.localStorage = device2LocalStorage;
 
     try {
-      assert.equal(loadLocalConfig(userX), null, "Device 2 starts with no local verifier");
+      assert.equal(loadLocalConfig(userX), null, "Browser starts with no local verifier");
 
-      // Device 2 receives authoritative server settings: appLockEnabled = true
+      // Simulate mobile/remote device enabling App Lock and socket/privacy sync delivering appLockEnabled: true
       useAppLockStore.getState().reset();
       await useAppLockStore.getState().initAppLock(
         { appLockEnabled: true, appLockTimeout: "immediately" },
         userX
       );
 
-      const d2State = useAppLockStore.getState();
-      // Server-backed lock architecture: Device 2 MUST be locked!
+      const webState = useAppLockStore.getState();
       assert.equal(
-        d2State.isLocked,
-        true,
-        "Device 2 MUST be locked when server has appLockEnabled: true (cross-device fail-open prevented)"
+        webState.isLocked,
+        false,
+        "Browser must NOT lock when mobile or another device enables App Lock"
       );
       assert.equal(
-        d2State.isConfigured,
-        true,
-        "Device 2 marks isConfigured = true based on server settings"
+        webState.isConfigured,
+        false,
+        "Browser must remain unconfigured until Web App Lock is explicitly configured locally"
       );
     } finally {
       globalThis.localStorage = savedLocalStorage;
@@ -709,5 +746,68 @@ test("Lock Security Lifecycle & Automatic Activation Prevention Suite", async (t
     // On reload, isSessionUnlocked with duration 'immediately' returns false
     const sessionActive = isSessionUnlocked(userImm, "immediately");
     assert.equal(sessionActive, false, "immediately timeout must NOT stay unlocked across reload");
+  });
+
+  await t.test("23. Leading-zero PINs preserved as strings, wrong PIN rejected, real PBKDF2 verified", async () => {
+    const uid = "user_leading_zero_web";
+    useAppLockStore.setState({ activeUserId: uid });
+
+    assert.equal(await useAppLockStore.getState().setupPin("0123", "5m"), true);
+    assert.equal(mockServerConfig.pin, "0123");
+
+    const cfg = loadLocalConfig(uid);
+    assert.ok(cfg?.verifier?.startsWith("pbkdf2:"));
+    assert.equal(await verifyPinPbkdf2("0123", cfg.verifier), true);
+    assert.equal(await verifyPinPbkdf2("123", cfg.verifier), false);
+    assert.equal(await verifyPinPbkdf2("0124", cfg.verifier), false);
+
+    useAppLockStore.getState().lockNow();
+    assert.equal(useAppLockStore.getState().isLocked, true);
+
+    assert.equal(await useAppLockStore.getState().unlock("9999"), false);
+    assert.equal(useAppLockStore.getState().isLocked, true);
+
+    assert.equal(await useAppLockStore.getState().unlock("0123"), true);
+    assert.equal(useAppLockStore.getState().isLocked, false);
+
+    // Change to 6-digit leading zero PIN
+    assert.equal(await useAppLockStore.getState().changePin("0123", "004567"), true);
+    useAppLockStore.getState().lockNow();
+    assert.equal(await useAppLockStore.getState().unlock("0123"), false);
+    assert.equal(await useAppLockStore.getState().unlock("004567"), true);
+  });
+
+  await t.test("24. Multi-tab same-browser storage sync & password recovery device scoping", async () => {
+    const uid = "user_multitab_web";
+    await useAppLockStore.getState().initAppLock(null, uid);
+    assert.equal(await useAppLockStore.getState().setupPin("0808", "immediately"), true);
+    useAppLockStore.getState().lockNow();
+    assert.equal(useAppLockStore.getState().isLocked, true);
+
+    // Simulate another tab disabling Web App Lock via storage event
+    const { configKey } = getStorageKeys(uid);
+    clearUserLockConfig(uid);
+    globalThis.window.dispatchEvent({ type: "storage", key: configKey });
+    assert.equal(useAppLockStore.getState().isConfigured, false);
+    assert.equal(useAppLockStore.getState().isLocked, false);
+
+    // Re-enable and recover with password -> sends deviceId and platform="web"
+    assert.equal(await useAppLockStore.getState().setupPin("0909", "immediately"), true);
+    let capturedDisableBody = null;
+    const prevPost = axiosInstance.post;
+    axiosInstance.post = async (url, body) => {
+      if (url.includes("/lock/disable")) capturedDisableBody = body;
+      return prevPost(url, body);
+    };
+
+    const recovered = await useAppLockStore.getState().recoverWithPassword("SecretPassword1!");
+    assert.equal(recovered, true);
+    assert.equal(capturedDisableBody?.password, "SecretPassword1!");
+    assert.equal(capturedDisableBody?.deviceId, getBrowserDeviceId());
+    assert.equal(capturedDisableBody?.platform, "web");
+    assert.equal(useAppLockStore.getState().isConfigured, false);
+    assert.equal(useAppLockStore.getState().isLocked, false);
+    assert.equal(isAppLockActiveSync(uid), false);
+    assert.equal(loadLocalConfig(uid), null);
   });
 });

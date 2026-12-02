@@ -2,6 +2,7 @@ import { create } from "zustand";
 import { axiosInstance } from "../lib/axios.js";
 import { customToast as toast } from "../components/toast/customToastService.js";
 import { useAuthStore } from "./useAuthStore.js";
+import { getBrowserDeviceId, loadLocalConfig } from "../lib/appLockStorage.js";
 
 export const PRIVACY_BOOL_KEYS = [
   "showOnlineStatus",
@@ -47,8 +48,8 @@ export const DEFAULT_PRIVACY = {
   typingIndicator: true,
   silenceUnknownCallers: false,
   appLockEnabled: false,
+  chatLockEnabled: false,
   appLockTimeout: "immediately",
-  appLockPinHash: null,
   lastSeenVisibility: "everyone",
   profilePhotoVisibility: "everyone",
   aboutVisibility: "everyone",
@@ -76,8 +77,8 @@ export const cleanPrivacy = (p = {}) => {
     typingIndicator: p.typingIndicator !== false,
     silenceUnknownCallers: Boolean(p.silenceUnknownCallers),
     appLockEnabled: Boolean(p.appLockEnabled),
+    chatLockEnabled: Boolean(p.chatLockEnabled),
     appLockTimeout: p.appLockTimeout || "immediately",
-    appLockPinHash: p.appLockPinHash || null,
     lastSeenVisibility: p.lastSeenVisibility ?? "everyone",
     profilePhotoVisibility: p.profilePhotoVisibility ?? "everyone",
     aboutVisibility: p.aboutVisibility ?? "everyone",
@@ -93,12 +94,15 @@ export const cleanPrivacy = (p = {}) => {
   };
 };
 
+let storeEpoch = 0;
+
 export const usePrivacyStore = create((set, get) => ({
   privacy: DEFAULT_PRIVACY,
   isLoading: false,
   isSaving: false,
 
   resetPrivacy: () => {
+    storeEpoch += 1;
     set({
       privacy: { ...DEFAULT_PRIVACY },
       isLoading: false,
@@ -107,20 +111,24 @@ export const usePrivacyStore = create((set, get) => ({
   },
 
   fetchPrivacy: async () => {
+    const epoch = storeEpoch;
     set({ isLoading: true });
     try {
-      const res = await axiosInstance.get("/users/privacy");
+      const deviceId = getBrowserDeviceId();
+      const res = await axiosInstance.get("/users/privacy", {
+        params: { deviceId },
+      });
+      if (epoch !== storeEpoch) return;
       const data = res?.data?.data ?? {};
       const next = cleanPrivacy(data);
       set({ privacy: next });
       import("./useAppLockStore.js")
         .then(({ useAppLockStore }) => {
+          if (epoch !== storeEpoch) return;
           const authUser = useAuthStore.getState().authUser;
           const uid = authUser?._id ?? authUser?.id;
-          if (uid) {
+          if (uid && useAppLockStore.getState().activeUserId !== String(uid)) {
             useAppLockStore.getState().initAppLock(next, String(uid));
-          } else {
-            useAppLockStore.getState().reset();
           }
         })
         .catch(() => {});
@@ -181,7 +189,7 @@ export const usePrivacyStore = create((set, get) => ({
         valid[k] = v;
       } else if (PRIVACY_ARRAY_KEYS.includes(k) && Array.isArray(v)) {
         valid[k] = v;
-      } else if (k === "appLockTimeout" || k === "appLockPinHash") {
+      } else if (k === "appLockTimeout") {
         valid[k] = v;
       }
     }
@@ -214,6 +222,7 @@ export const usePrivacyStore = create((set, get) => ({
 
   initFromUser: (user) => {
     if (!user) return;
+    const epoch = storeEpoch;
     if (
       user.readReceipts === undefined &&
       user.showOnlineStatus === undefined &&
@@ -228,10 +237,20 @@ export const usePrivacyStore = create((set, get) => ({
     const nextLocked =
       user.lockedChats !== undefined ? toList(user.lockedChats) : [];
 
+    const authUser = useAuthStore.getState().authUser;
+    const uid = authUser?._id ?? authUser?.id ?? user?._id ?? user?.id;
+    const localCfg = uid ? loadLocalConfig(String(uid)) : null;
+    const localAppLockActive = Boolean(
+      localCfg?.enabled === true && localCfg?.verifier,
+    );
+
     const next = cleanPrivacy({
       ...DEFAULT_PRIVACY,
       ...user,
       lockedChats: nextLocked,
+      // Never let remote/socket payloads clobber this browser's device-local App Lock status
+      appLockEnabled: localAppLockActive,
+      appLockTimeout: localCfg?.timeout || user.appLockTimeout || "immediately",
     });
     set({ privacy: next });
     if (user.lockedChats === undefined) {
@@ -239,12 +258,12 @@ export const usePrivacyStore = create((set, get) => ({
     }
     import("./useAppLockStore.js")
       .then(({ useAppLockStore }) => {
-        const authUser = useAuthStore.getState().authUser;
-        const uid = authUser?._id ?? authUser?.id;
-        if (uid) {
-          useAppLockStore.getState().initAppLock(next, String(uid));
-        } else {
-          useAppLockStore.getState().reset();
+        if (epoch !== storeEpoch) return;
+        const currentAuth = useAuthStore.getState().authUser;
+        const resolvedUid =
+          currentAuth?._id ?? currentAuth?.id ?? user?._id ?? user?.id;
+        if (resolvedUid && useAppLockStore.getState().activeUserId !== String(resolvedUid)) {
+          useAppLockStore.getState().initAppLock(next, String(resolvedUid));
         }
       })
       .catch(() => {});

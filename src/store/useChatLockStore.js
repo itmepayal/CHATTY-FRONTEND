@@ -80,11 +80,15 @@ export const useChatLockStore = create((set, get) => ({
 
   unlockChatWithPin: async (chatId, pin) => {
     const cid = chatId ? String(chatId) : "app";
+    const normalizedPin = typeof pin === "string" ? pin : String(pin ?? "");
     try {
+      const { getBrowserDeviceId } = await import("../lib/appLockStorage.js");
       const res = await axiosInstance.post("/users/lock/verify", {
-        pin,
+        pin: normalizedPin,
         chatId: cid !== "app" ? cid : undefined,
         scope: cid,
+        deviceId: getBrowserDeviceId(),
+        platform: "web",
       });
 
       const unlockToken = res.data?.data?.unlockToken;
@@ -143,8 +147,11 @@ export const useChatLockStore = create((set, get) => ({
     if (!chatId) return false;
     const cid = String(chatId);
 
+    const p = usePrivacyStore.getState().privacy;
     const isServerConfigured = Boolean(
-      usePrivacyStore.getState().privacy?.appLockEnabled,
+      p?.appLockEnabled ||
+      p?.chatLockEnabled ||
+      useAppLockStore.getState().isConfigured,
     );
     if (!isServerConfigured) {
       toast.error(
@@ -218,8 +225,11 @@ export const useChatLockStore = create((set, get) => ({
       return false;
     } else {
       // Enabling lock
+      const p = usePrivacyStore.getState().privacy;
       const isConfigured = Boolean(
-        usePrivacyStore.getState().privacy?.appLockEnabled,
+        p?.appLockEnabled ||
+        p?.chatLockEnabled ||
+        useAppLockStore.getState().isConfigured,
       );
       if (!isConfigured) {
         toast.error(

@@ -1,9 +1,13 @@
 import axios from "axios";
 import { API_URL } from "../config/env.config.js";
+import { getBrowserDeviceId } from "./appLockStorage.js";
 
 export const axiosInstance = axios.create({
   baseURL: API_URL,
   withCredentials: true,
+  headers: {
+    Accept: "application/json",
+  },
 });
 
 let isRefreshing = false;
@@ -15,6 +19,16 @@ export const setUnlockTokenProvider = (fn) => {
 };
 
 axiosInstance.interceptors.request.use((config) => {
+  config.headers = config.headers || {};
+  if (
+    config.data !== undefined &&
+    typeof FormData !== "undefined" &&
+    !(config.data instanceof FormData) &&
+    !config.headers["Content-Type"] &&
+    !config.headers["content-type"]
+  ) {
+    config.headers["Content-Type"] = "application/json";
+  }
   if (unlockTokenProvider && !config.headers["X-Chat-Unlock-Token"]) {
     try {
       const token = unlockTokenProvider(config);
@@ -23,6 +37,15 @@ axiosInstance.interceptors.request.use((config) => {
       }
     } catch {}
   }
+  try {
+    const deviceId = getBrowserDeviceId();
+    if (deviceId && !config.headers["X-Device-Id"]) {
+      config.headers["X-Device-Id"] = deviceId;
+    }
+    if (!config.headers["X-Client-Platform"]) {
+      config.headers["X-Client-Platform"] = "web";
+    }
+  } catch {}
   return config;
 });
 
