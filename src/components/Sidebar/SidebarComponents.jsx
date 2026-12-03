@@ -275,8 +275,13 @@ export const ArchivedRow = ({ count, unread, onClick, noun = "chat" }) => (
 );
 
 export const SectionLabel = ({ children }) => (
-  <div className="px-4 sm:px-5 pb-1 pt-2.5 text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider text-base-content/45">
-    {children}
+  <SectionHeader title={children} />
+);
+
+export const SectionHeader = ({ title, action, count }) => (
+  <div className="flex items-center justify-between gap-3 px-4 sm:px-5 pb-1 pt-3 text-[10px] sm:text-[11px] font-semibold uppercase tracking-wider leading-4 text-base-content/45">
+    <span className="min-w-0 truncate">{title}{count != null ? ` · ${count}` : ""}</span>
+    {action ? <span className="shrink-0 normal-case tracking-normal">{action}</span> : null}
   </div>
 );
 

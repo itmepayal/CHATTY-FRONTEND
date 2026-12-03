@@ -20,6 +20,7 @@ import {
   Row,
   RowAction,
   SectionLabel,
+  SectionHeader,
   UnreadBadge,
 } from "./SidebarComponents.jsx";
 import {
@@ -45,6 +46,7 @@ export const SidebarChatsTab = ({
   favUsers,
   otherUsers,
   filteredUsers,
+  onlineContacts = [],
   selectedUser,
   selectedGroup,
   openChat,
@@ -158,6 +160,26 @@ export const SidebarChatsTab = ({
 
   return (
     <>
+      {!showArchived && !q && tab === "all" && presence === "any" && onlineContacts.length > 0 && (
+        <section aria-label="Active now" className="mb-1 border-b border-base-300/60 pb-2">
+          <SectionHeader title="Active now" count={onlineContacts.length} />
+          <div className="no-scrollbar flex items-start gap-4 overflow-x-auto px-4 py-2" role="list">
+            {onlineContacts.map((user) => (
+              <button
+                key={`active-${user.id}`}
+                type="button"
+                role="listitem"
+                onClick={() => openChat(user)}
+                className="flex w-12 shrink-0 flex-col items-center gap-1.5 rounded-lg text-center focus-visible:outline focus-visible:outline-primary/50"
+                title={`Open chat with ${user.fullName}`}
+              >
+                <Avatar src={avatarSrc(user.avatar)} name={user.fullName} online />
+                <span className="w-full truncate text-[10px] font-medium leading-3 text-base-content/70">{user.fullName?.split(" ")[0] || "Contact"}</span>
+              </button>
+            ))}
+          </div>
+        </section>
+      )}
       {showArchived ? (
         <BackBar
           label="Archived chats"
@@ -186,9 +208,12 @@ export const SidebarChatsTab = ({
           </AnimatePresence>
         </>
       ) : (
-        <AnimatePresence initial={false}>
-          {filteredUsers.map((u, i) => renderUser(u, i))}
-        </AnimatePresence>
+        <>
+          {!showArchived && !q && <SectionHeader title="Recent chats" />}
+          <AnimatePresence initial={false}>
+            {filteredUsers.map((u, i) => renderUser(u, i))}
+          </AnimatePresence>
+        </>
       )}
 
       {filteredUsers.length === 0 && (

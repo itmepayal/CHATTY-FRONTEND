@@ -1,4 +1,4 @@
-import { Sparkles } from "lucide-react";
+import { Play, Sparkles } from "lucide-react";
 
 export const StoryReplyCard = ({ storyReply, isMine }) => {
   if (!storyReply) return null;
@@ -30,10 +30,26 @@ export const StoryReplyCard = ({ storyReply, isMine }) => {
             className="size-full object-cover"
           />
         ) : isVideo && storyReply.storyPreviewUrl ? (
-          <video
-            src={storyReply.storyPreviewUrl}
-            className="size-full object-cover"
-          />
+          <div className="relative size-full">
+            {/\.(mp4|mov|m4v|webm|mkv)(\?|$)/i.test(storyReply.storyPreviewUrl) ? (
+              <video
+                src={storyReply.storyPreviewUrl}
+                muted
+                playsInline
+                preload="metadata"
+                className="size-full object-cover"
+              />
+            ) : (
+              <img
+                src={storyReply.storyPreviewUrl}
+                alt="Video story"
+                className="size-full object-cover"
+              />
+            )}
+            <span className="absolute inset-0 flex items-center justify-center bg-black/30">
+              <Play className="size-3.5 text-white fill-white drop-shadow-xs" />
+            </span>
+          </div>
         ) : isText ? (
           <div className="size-full flex items-center justify-center bg-gradient-to-tr from-primary to-secondary text-primary-content p-1 text-[8px] font-bold text-center">
             <span className="line-clamp-2 leading-tight">

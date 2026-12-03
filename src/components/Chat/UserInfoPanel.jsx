@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo } from "react";
+import { useEffect, useState } from "react";
 import { Info, PanelRightOpen, X, Bell, BellOff, Search } from "lucide-react";
 import { useChatStore } from "../../store/useChatStore";
 import { useAuthStore } from "../../store/useAuthStore";
@@ -29,25 +29,19 @@ import { UserInfoSharedSection } from "./userInfo/UserInfoSharedSection.jsx";
 
 const URL_RE = /https?:\/\/[^\s<>"')]+/gi;
 
-const UserInfoPanel = ({ open, onToggle, hasActiveThread = false }) => {
-  const { selectedUser, users, messages } = useChatStore();
+const UserInfoPanel = ({ open, onToggle }) => {
+  const { selectedUser, users, messages, toggleMuteChat } = useChatStore();
   const selectedId = selectedUser
     ? String(selectedUser.id ?? selectedUser._id)
     : null;
 
   const {
-    hiddenUsers,
     authUser,
     blockUser,
     unblockUser,
     toggleFavorite,
     fetchCurrentUser,
   } = useAuthStore();
-  const myStatusVisible = usePrivacyStore((st) => st.privacy.showOnlineStatus);
-  const lockedChats = usePrivacyStore((s) => s.privacy.lockedChats || []);
-  const isChatLocked = selectedId
-    ? lockedChats.map(String).includes(selectedId)
-    : false;
   const { startCall, status: callStatus } = useCall();
 
   const [pending, setPending] = useState(null);
@@ -111,7 +105,13 @@ const UserInfoPanel = ({ open, onToggle, hasActiveThread = false }) => {
 
   /* ----- derived data & privacy computations ----- */
   const list = Array.isArray(messages) ? messages : [];
-  const visible = list.filter((m) => !m.isDeleted);
+  const uniqueMessages = new Map();
+  list.forEach((message, index) => {
+    if (message.isDeleted) return;
+    const messageId = message.id ?? message._id ?? message.clientId ?? `local-${index}`;
+    uniqueMessages.set(String(messageId), message);
+  });
+  const visible = [...uniqueMessages.values()];
   const photos = visible.filter((m) => m.image?.url);
   const recentPhotos = photos.slice(-6).reverse();
 
@@ -141,7 +141,6 @@ const UserInfoPanel = ({ open, onToggle, hasActiveThread = false }) => {
       })
     : "";
 
-  const hidden = toIds(hiddenUsers).includes(selectedId);
   const favorite = toIds(authUser?.favorites).includes(selectedId);
 
   const isBlocked = Array.isArray(authUser?.blockedUsers)
@@ -184,9 +183,10 @@ const UserInfoPanel = ({ open, onToggle, hasActiveThread = false }) => {
     if (pending) return;
     setPending("block");
     try {
-      if (isBlocked) await unblockUser(selectedId);
-      else await blockUser(selectedId);
-      setShowBlockModal(false);
+      const succeeded = isBlocked
+        ? await unblockUser(selectedId)
+        : await blockUser(selectedId);
+      if (succeeded) setShowBlockModal(false);
     } finally {
       setPending(null);
     }
@@ -227,7 +227,9 @@ const UserInfoPanel = ({ open, onToggle, hasActiveThread = false }) => {
 
   const handleSearchMessages = (e) => {
     e?.stopPropagation?.();
-    window.dispatchEvent(new CustomEvent("chatty:search-messages"));
+    window.dispatchEvent(
+      new CustomEvent("chatty:search-messages", { detail: { userId: selectedId } }),
+    );
   };
 
   // Optional profile details
@@ -245,7 +247,12 @@ const UserInfoPanel = ({ open, onToggle, hasActiveThread = false }) => {
   const website = !isAboutRestricted ? targetUser.website?.trim() || "" : "";
   const websiteLabel = website.replace(/^https?:\/\//, "").replace(/\/$/, "");
   const location = !isAboutRestricted ? targetUser.location?.trim() || "" : "";
-  const lastMessagePreview = previewLastMessage(targetUser.lastMessage);
+  const latestMessage = visible.reduce((latest, message) => {
+    const currentTime = new Date(message.createdAt || 0).getTime();
+    const latestTime = new Date(latest?.createdAt || 0).getTime();
+    return currentTime >= latestTime ? message : latest;
+  }, null);
+  const lastMessagePreview = previewLastMessage(latestMessage || targetUser.lastMessage);
   const formattedLastSeen = formatLastSeenTimestamp(userLastSeenTimestamp);
 
   return (
@@ -351,11 +358,16 @@ const UserInfoPanel = ({ open, onToggle, hasActiveThread = false }) => {
               <input
                 type="checkbox"
                 checked={Boolean(targetUser.isMuted)}
-                onChange={() =>
-                  useChatStore
-                    .getState()
-                    .toggleMuteChat(selectedId, !targetUser.isMuted)
-                }
+                disabled={pending === "mute"}
+                onChange={async () => {
+                  if (pending) return;
+                  setPending("mute");
+                  try {
+                    await toggleMuteChat(selectedId, !targetUser.isMuted);
+                  } finally {
+                    setPending(null);
+                  }
+                }}
                 className="toggle toggle-primary toggle-sm"
               />
             </div>

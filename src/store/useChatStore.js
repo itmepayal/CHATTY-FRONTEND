@@ -1514,6 +1514,10 @@ export const useChatStore = create((set, get) => {
           users: state.users.map((u) =>
             sameId(u.id, userId) ? { ...u, isMuted: muted } : u,
           ),
+          selectedUser:
+            state.selectedUser && sameId(state.selectedUser.id, userId)
+              ? { ...state.selectedUser, isMuted: muted }
+              : state.selectedUser,
         }));
       };
 
@@ -2131,10 +2135,16 @@ export const useChatStore = create((set, get) => {
           users: state.users.map((u) =>
             sameId(u.id, userId) ? { ...u, isMuted: p.muted } : u,
           ),
+          selectedUser:
+            state.selectedUser && sameId(state.selectedUser.id, userId)
+              ? { ...state.selectedUser, isMuted: p.muted }
+              : state.selectedUser,
         }));
         toast.success(p.muted ? "Chat muted" : "Chat unmuted");
+        return true;
       } catch (error) {
         toast.error(errMsg(error, "Failed to update muted chat"));
+        return false;
       }
     },
 

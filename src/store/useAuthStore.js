@@ -445,8 +445,10 @@ export const useAuthStore = create((set, get) => ({
       }));
       toast.success("User blocked.");
       await get().fetchBlockedUsers();
+      return true;
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to block user.");
+      return false;
     }
   },
 
@@ -474,8 +476,10 @@ export const useAuthStore = create((set, get) => ({
       }));
       toast.success("User unblocked.");
       await get().fetchBlockedUsers();
+      return true;
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to unblock user.");
+      return false;
     }
   },
 

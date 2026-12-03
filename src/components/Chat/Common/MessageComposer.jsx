@@ -436,6 +436,7 @@ const MessageComposer = forwardRef(function MessageComposer(
   return (
     <div
       ref={composerRootRef}
+      data-chat-composer
       className="relative z-30 border-t border-base-300/80 bg-base-100/95 backdrop-blur-xl px-3 pt-2 pb-[max(0.6rem,env(safe-area-inset-bottom))] sm:px-5 md:px-6 sm:py-3 transition-colors"
     >
       {/* ========================================================================= */}

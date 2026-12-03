@@ -3,6 +3,7 @@ import { axiosInstance } from "../lib/axios.js";
 import { customToast as toast } from "../components/toast/customToastService.js";
 
 const pendingViewRequests = new Set();
+let activeUploadController = null;
 
 const patchFeedStories = (feed = [], storyId, updater) =>
   feed.map((group) => {
@@ -337,16 +338,29 @@ export const useStoryStore = create((set, get) => ({
     }
   },
 
+  // Cancel an active story upload cleanly
+  cancelUpload: () => {
+    if (activeUploadController) {
+      activeUploadController.abort();
+      activeUploadController = null;
+    }
+    set({ isUploading: false, uploadProgress: 0 });
+  },
+
   // Create a new story
   createStory: async (formData) => {
-    set({ isUploading: true, uploadProgress: 10 });
+    if (get().isUploading) return;
+    const controller = new AbortController();
+    activeUploadController = controller;
+    set({ isUploading: true, uploadProgress: 5 });
     try {
       const res = await axiosInstance.post("/stories", formData, {
         headers: { "Content-Type": "multipart/form-data" },
+        signal: controller.signal,
         onUploadProgress: (progressEvent) => {
           if (progressEvent.total) {
-            const percent = Math.round((progressEvent.loaded * 90) / progressEvent.total);
-            set({ uploadProgress: Math.min(95, Math.max(10, percent)) });
+            const percent = Math.round((progressEvent.loaded * 92) / progressEvent.total);
+            set({ uploadProgress: Math.min(95, Math.max(5, percent)) });
           }
         },
       });
@@ -358,10 +372,21 @@ export const useStoryStore = create((set, get) => ({
         return res.data.data;
       }
     } catch (err) {
+      const isCanceled =
+        err?.name === "CanceledError" ||
+        err?.code === "ERR_CANCELED" ||
+        controller.signal.aborted;
+      if (isCanceled) {
+        toast.info("Story upload canceled.");
+        throw err;
+      }
       const msg = err?.response?.data?.message || "Failed to publish story.";
       toast.error(msg);
       throw err;
     } finally {
+      if (activeUploadController === controller) {
+        activeUploadController = null;
+      }
       set({ isUploading: false, uploadProgress: 0 });
     }
   },

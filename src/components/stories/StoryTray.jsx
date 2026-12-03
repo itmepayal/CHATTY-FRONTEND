@@ -1,8 +1,9 @@
 import { useState, useEffect, useRef } from "react";
-import { Plus, ChevronLeft, ChevronRight, Sparkles, Layers } from "lucide-react";
+import { Plus, ChevronLeft, ChevronRight, Layers } from "lucide-react";
 import { useStoryStore } from "../../store/useStoryStore.js";
 import { useAuthStore } from "../../store/useAuthStore.js";
 import { usePlatformConfigStore } from "../../store/usePlatformConfigStore.js";
+import { SectionHeader } from "../Sidebar/SidebarComponents.jsx";
 
 const DEFAULT_AVATAR = "/avatar.png";
 
@@ -71,13 +72,8 @@ export const StoryTray = () => {
       className="relative border-b border-base-300/80 bg-base-100 px-3 py-2.5 select-none transition-all group/tray"
     >
       {/* Header */}
-      <div className="flex items-center justify-between pb-2 px-1">
-        <div className="flex items-center gap-1.5 text-xs font-bold uppercase tracking-wider text-base-content/70">
-          <Sparkles className="size-3.5 text-primary drop-shadow-xs" />
-          <span className="text-base-content font-bold">Stories</span>
-        </div>
-
-        <div className="flex items-center gap-2">
+      <div className="pb-1">
+        <SectionHeader title="Stories" action={<div className="flex items-center gap-1.5">
           {hasMyStories && (
             <button
               onClick={() => setMyStoriesOpen(true)}
@@ -95,7 +91,7 @@ export const StoryTray = () => {
             <Plus className="size-3.5 stroke-[2.5]" />
             <span>New</span>
           </button>
-        </div>
+        </div>} />
       </div>
 
       {/* Desktop Left/Right Scroll Chevrons */}

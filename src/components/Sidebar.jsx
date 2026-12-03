@@ -87,6 +87,7 @@ const Sidebar = () => {
     archivedGroups,
     archivedGroupUnread,
     filteredUsers,
+    onlineContacts,
     filteredGroups,
     filteredCalls,
     favUsers,
@@ -341,6 +342,7 @@ const Sidebar = () => {
                   favUsers={favUsers}
                   otherUsers={otherUsers}
                   filteredUsers={filteredUsers}
+                  onlineContacts={onlineContacts}
                   selectedUser={selectedUser}
                   selectedGroup={selectedGroup}
                   openChat={openChat}

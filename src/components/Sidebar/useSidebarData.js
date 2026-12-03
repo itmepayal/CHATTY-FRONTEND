@@ -199,6 +199,7 @@ export const useSidebarData = () => {
 
   const contactIdSet = new Set((contactIds || []).map(String));
   const allChatUsers = buildAllChatUsers(users, contacts, contactIdSet);
+  const onlineContacts = allChatUsers.filter((user) => isOnline(user));
 
   const archivedUsers = allChatUsers.filter((u) => u.isArchived);
   const archivedUnread = archivedUsers.reduce(
@@ -413,6 +414,7 @@ export const useSidebarData = () => {
     archivedGroups,
     archivedGroupUnread,
     filteredUsers,
+    onlineContacts,
     filteredGroups,
     filteredCalls,
     favUsers,

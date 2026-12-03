@@ -2477,6 +2477,23 @@ const ChatContainer = ({ onToggleInfo, isInfoOpen = false }) => {
     setPinIndex(0);
   }, [selectedUser?.id]);
 
+  useEffect(() => {
+    const openConversationSearch = (event) => {
+      const requestedUserId = event.detail?.userId;
+      if (
+        requestedUserId &&
+        !sameId(requestedUserId, selectedUser?.id)
+      ) {
+        return;
+      }
+      setSearchQ("");
+      setSearchOpen(true);
+    };
+    window.addEventListener("chatty:search-messages", openConversationSearch);
+    return () =>
+      window.removeEventListener("chatty:search-messages", openConversationSearch);
+  }, [selectedUser?.id]);
+
   // debounced search (client-side in the store: server only sees ciphertext)
   useEffect(() => {
     const q = searchQ.trim();
@@ -3032,7 +3049,7 @@ const ChatContainer = ({ onToggleInfo, isInfoOpen = false }) => {
 
   return (
     <MotionConfig reducedMotion={motionMode}>
-      <div className="flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
+      <div className="chat-direct-shell flex h-full min-h-0 min-w-0 flex-1 overflow-hidden">
         <div className="flex h-full min-h-0 min-w-0 flex-1 flex-col overflow-hidden bg-base-100 md:min-w-[420px] lg:min-w-[480px] xl:min-w-[520px]">
         {/* Single merged header with integrated inline search & more options */}
         <ChatHeader
@@ -3180,6 +3197,7 @@ const ChatContainer = ({ onToggleInfo, isInfoOpen = false }) => {
         <div className="relative flex min-h-0 flex-1 flex-col">
           <div
             ref={listRef}
+            data-chat-message-list
             onScroll={handleListScroll}
             className="flex-1 min-h-0 overflow-y-auto overscroll-contain bg-base-200/40 px-3 py-3.5 sm:px-5 md:px-6 lg:px-8 sm:py-5 [scrollbar-gutter:stable]"
           >

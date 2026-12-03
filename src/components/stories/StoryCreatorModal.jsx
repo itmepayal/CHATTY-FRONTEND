@@ -27,7 +27,56 @@ import PrivacySelectorModal from "./PrivacySelectorModal.jsx";
    Constants
    ========================================================= */
 
-const MAX_FILE_SIZE = 50 * 1024 * 1024;
+const MAX_IMAGE_SIZE =
+  Number(import.meta.env?.VITE_STORY_MAX_IMAGE_BYTES) || 10 * 1024 * 1024;
+const MAX_VIDEO_SIZE =
+  Number(import.meta.env?.VITE_STORY_MAX_VIDEO_BYTES) || 50 * 1024 * 1024;
+const MAX_VIDEO_DURATION_SECONDS =
+  Number(import.meta.env?.VITE_STORY_MAX_VIDEO_DURATION_SECONDS) || 60;
+
+const VIDEO_ACCEPT =
+  "image/jpeg,image/png,image/webp,image/gif,video/mp4,video/quicktime,video/webm,video/x-m4v,video/x-matroska,.mp4,.mov,.m4v,.webm,.mkv";
+const VIDEO_EXT_RE = /\.(mp4|mov|m4v|webm|mkv)$/i;
+const IMAGE_EXT_RE = /\.(jpg|jpeg|png|webp|gif)$/i;
+
+const isVideoFile = (file) =>
+  Boolean(
+    file &&
+      (file.type?.startsWith("video/") || VIDEO_EXT_RE.test(file.name || "")),
+  );
+
+const isImageFile = (file) =>
+  Boolean(
+    file &&
+      (file.type?.startsWith("image/") || IMAGE_EXT_RE.test(file.name || "")),
+  );
+
+const readVideoMetadataDuration = (file) =>
+  new Promise((resolve, reject) => {
+    const objectUrl = URL.createObjectURL(file);
+    const video = document.createElement("video");
+    video.preload = "metadata";
+    video.muted = true;
+    const cleanup = () => {
+      URL.revokeObjectURL(objectUrl);
+      video.removeAttribute("src");
+      video.load();
+    };
+    video.onloadedmetadata = () => {
+      const dur = video.duration;
+      cleanup();
+      if (!Number.isFinite(dur) || dur <= 0) {
+        reject(new Error("Could not read video duration."));
+      } else {
+        resolve(dur);
+      }
+    };
+    video.onerror = () => {
+      cleanup();
+      reject(new Error("This video format cannot be decoded in your browser."));
+    };
+    video.src = objectUrl;
+  });
 
 const GRADIENT_PRESETS = [
   {
@@ -252,6 +301,7 @@ export const StoryCreatorModal = () => {
     isCreatorOpen,
     setCreatorOpen,
     createStory,
+    cancelUpload,
     isUploading,
     uploadProgress,
   } = useStoryStore();
@@ -279,6 +329,9 @@ export const StoryCreatorModal = () => {
   // Media
   const [mediaFile, setMediaFile] = useState(null);
   const [mediaPreview, setMediaPreview] = useState(null);
+  const [videoDuration, setVideoDuration] = useState(null);
+  const [isInspectingVideo, setIsInspectingVideo] = useState(false);
+  const [validationError, setValidationError] = useState(null);
   const [isDragging, setIsDragging] = useState(false);
 
   const fileInputRef = useRef(null);
@@ -313,12 +366,55 @@ export const StoryCreatorModal = () => {
 
   /* ----- media ----- */
 
-  const handleFile = (file) => {
+  const handleFile = async (file) => {
     if (!file) return;
-    if (file.size > MAX_FILE_SIZE) {
-      toast.error("File is too large. Max 50MB allowed.");
+    setValidationError(null);
+
+    const video = isVideoFile(file);
+    const image = !video && isImageFile(file);
+
+    if (!video && !image) {
+      const msg =
+        "Unsupported format. Use JPG, PNG, WebP, GIF, MP4, MOV, WebM, or MKV.";
+      setValidationError(msg);
+      toast.error(msg);
       return;
     }
+
+    const sizeLimit = video ? MAX_VIDEO_SIZE : MAX_IMAGE_SIZE;
+    if (file.size > sizeLimit) {
+      const limitMb = Math.round(sizeLimit / 1024 / 1024);
+      const msg = `${video ? "Video" : "Image"} is too large. Max ${limitMb}MB allowed.`;
+      setValidationError(msg);
+      toast.error(msg);
+      return;
+    }
+
+    if (video) {
+      setIsInspectingVideo(true);
+      try {
+        const durSec = await readVideoMetadataDuration(file);
+        if (durSec > MAX_VIDEO_DURATION_SECONDS) {
+          const msg = `Video is ${Math.ceil(durSec)}s long. Max ${MAX_VIDEO_DURATION_SECONDS}s allowed.`;
+          setValidationError(msg);
+          toast.error(msg);
+          if (fileInputRef.current) fileInputRef.current.value = "";
+          return;
+        }
+        setVideoDuration(Math.max(1, Math.round(durSec)));
+      } catch (err) {
+        const msg = err?.message || "Invalid or unreadable video file.";
+        setValidationError(msg);
+        toast.error(msg);
+        if (fileInputRef.current) fileInputRef.current.value = "";
+        return;
+      } finally {
+        setIsInspectingVideo(false);
+      }
+    } else {
+      setVideoDuration(null);
+    }
+
     setMediaFile(file);
     setMediaPreview(URL.createObjectURL(file));
     setMode("media");
@@ -327,12 +423,14 @@ export const StoryCreatorModal = () => {
   const handleDrop = (e) => {
     e.preventDefault();
     setIsDragging(false);
-    handleFile(e.dataTransfer.files?.[0]);
+    void handleFile(e.dataTransfer.files?.[0]);
   };
 
   const clearMedia = () => {
     setMediaFile(null);
     setMediaPreview(null);
+    setVideoDuration(null);
+    setValidationError(null);
     if (fileInputRef.current) fileInputRef.current.value = "";
   };
 
@@ -406,7 +504,9 @@ export const StoryCreatorModal = () => {
   /* ----- publish ----- */
 
   const canPublish =
-    mode === "text" ? Boolean(textContent.trim()) : Boolean(mediaFile);
+    mode === "text"
+      ? Boolean(textContent.trim())
+      : Boolean(mediaFile) && !isInspectingVideo && !validationError;
 
   const handlePublish = async () => {
     if (isUploading) return;
@@ -447,9 +547,12 @@ export const StoryCreatorModal = () => {
         toast.error("Please select a photo or video.");
         return;
       }
-      const isVideo = mediaFile.type.startsWith("video/");
+      const isVideo = isVideoFile(mediaFile);
       formData.append("mediaType", isVideo ? "video" : "image");
       formData.append("media", mediaFile);
+      if (isVideo && videoDuration) {
+        formData.append("duration", String(videoDuration));
+      }
       if (caption.trim()) formData.append("caption", caption.trim());
     }
 
@@ -460,7 +563,7 @@ export const StoryCreatorModal = () => {
       setOverlays([]);
       setSelectedOverlayId(null);
       clearMedia();
-    } catch (_err) {
+    } catch {
       // Toast handled by store
     }
   };
@@ -615,13 +718,20 @@ export const StoryCreatorModal = () => {
                 </div>
               ) : mediaPreview ? (
                 <>
-                  {mediaFile?.type.startsWith("video/") ? (
-                    <video
-                      src={mediaPreview}
-                      controls
-                      playsInline
-                      className="absolute inset-0 size-full object-contain"
-                    />
+                  {isVideoFile(mediaFile) ? (
+                    <>
+                      <video
+                        src={mediaPreview}
+                        controls
+                        playsInline
+                        className="absolute inset-0 size-full object-contain"
+                      />
+                      {videoDuration && (
+                        <span className="absolute top-3 left-3 z-30 px-2 py-0.5 rounded-full bg-black/65 text-white text-[11px] font-semibold">
+                          {videoDuration}s / {MAX_VIDEO_DURATION_SECONDS}s
+                        </span>
+                      )}
+                    </>
                   ) : (
                     <img
                       src={mediaPreview}
@@ -662,7 +772,8 @@ export const StoryCreatorModal = () => {
                     Upload photo or video
                   </span>
                   <span className="text-xs text-base-content/50">
-                    Drag &amp; drop, or click · up to 50MB
+                    Images &le; {Math.round(MAX_IMAGE_SIZE / 1024 / 1024)}MB · Videos &le;{" "}
+                    {Math.round(MAX_VIDEO_SIZE / 1024 / 1024)}MB, {MAX_VIDEO_DURATION_SECONDS}s
                   </span>
                 </button>
               )}
@@ -676,10 +787,23 @@ export const StoryCreatorModal = () => {
             <input
               ref={fileInputRef}
               type="file"
-              accept="image/*,video/mp4,video/webm"
-              onChange={(e) => handleFile(e.target.files?.[0])}
+              accept={VIDEO_ACCEPT}
+              onChange={(e) => void handleFile(e.target.files?.[0])}
               className="hidden"
             />
+
+            {validationError && (
+              <div className="rounded-xl border border-error/30 bg-error/10 px-3.5 py-2.5 text-xs text-error font-medium">
+                {validationError}
+              </div>
+            )}
+
+            {isInspectingVideo && (
+              <div className="rounded-xl border border-primary/25 bg-primary/10 px-3.5 py-2 text-xs text-primary font-medium flex items-center gap-2">
+                <Loader2 className="size-3.5 animate-spin" />
+                <span>Checking video format &amp; duration…</span>
+              </div>
+            )}
 
             {/* Mode tabs */}
             <div
@@ -1018,13 +1142,22 @@ export const StoryCreatorModal = () => {
           </span>
 
           <div className="flex items-center gap-2 ml-auto">
-            <button
-              onClick={handleClose}
-              disabled={isUploading}
-              className="btn btn-ghost btn-sm"
-            >
-              Cancel
-            </button>
+            {isUploading ? (
+              <button
+                type="button"
+                onClick={cancelUpload}
+                className="btn btn-ghost btn-sm text-error"
+              >
+                Cancel upload
+              </button>
+            ) : (
+              <button
+                onClick={handleClose}
+                className="btn btn-ghost btn-sm"
+              >
+                Cancel
+              </button>
+            )}
             <button
               onClick={handlePublish}
               disabled={isUploading || !canPublish}

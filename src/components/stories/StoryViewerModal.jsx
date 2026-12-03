@@ -48,11 +48,13 @@ export const StoryViewerModal = () => {
     setMyStoriesOpen,
     isPaused,
     setPaused,
+    isViewersModalOpen,
   } = useStoryStore();
 
   const [replyText, setReplyText] = useState("");
   const [isSendingReply, setIsSendingReply] = useState(false);
   const [isMuted, setIsMuted] = useState(true);
+  const [isTabHidden, setIsTabHidden] = useState(false);
   const [progress, setProgress] = useState(0); // 0 to 100 for current slide
   const [isMediaLoaded, setIsMediaLoaded] = useState(false);
   const [isVideoBuffering, setIsVideoBuffering] = useState(false);
@@ -147,15 +149,56 @@ export const StoryViewerModal = () => {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isViewerOpen, isPaused, closeViewer, handleNext, handlePrev, setPaused]);
 
-  // Video play/pause synchronization
+  const effectivePaused =
+    isPaused || isTabHidden || isViewersModalOpen || showDeleteConfirm;
+
+  // Pause when browser tab becomes inactive or window loses focus
   useEffect(() => {
-    if (!isVideo || !videoRef.current) return;
-    if (isPaused) {
-      videoRef.current.pause();
-    } else {
-      videoRef.current.play().catch(() => {});
+    if (!isViewerOpen) {
+      setIsTabHidden(false);
+      return;
     }
-  }, [isPaused, isVideo]);
+    const handleVisibility = () => setIsTabHidden(document.hidden);
+    const handleBlur = () => setIsTabHidden(true);
+    const handleFocus = () => setIsTabHidden(document.hidden);
+    document.addEventListener("visibilitychange", handleVisibility);
+    window.addEventListener("blur", handleBlur);
+    window.addEventListener("focus", handleFocus);
+    return () => {
+      document.removeEventListener("visibilitychange", handleVisibility);
+      window.removeEventListener("blur", handleBlur);
+      window.removeEventListener("focus", handleFocus);
+    };
+  }, [isViewerOpen]);
+
+  // Video play/pause synchronization & resource cleanup when viewer closes
+  useEffect(() => {
+    const vid = videoRef.current;
+    if (!isViewerOpen || !isVideo || !vid) {
+      if (vid) {
+        vid.pause();
+        vid.currentTime = 0;
+      }
+      return;
+    }
+    if (effectivePaused || videoError) {
+      vid.pause();
+    } else {
+      vid.play().catch(() => {});
+    }
+  }, [effectivePaused, isVideo, isViewerOpen, videoError, currentStory?._id]);
+
+  // Ensure video playback stops completely if viewer unmounts/closes
+  useEffect(() => {
+    const vid = videoRef.current;
+    return () => {
+      if (vid) {
+        vid.pause();
+        vid.removeAttribute("src");
+        vid.load();
+      }
+    };
+  }, [currentStory?._id, isViewerOpen]);
 
   // Non-video timer loop (Image & Text stories) - pure progress updates, advance decoupled
   useEffect(() => {
@@ -166,7 +209,8 @@ export const StoryViewerModal = () => {
     const stepIncrement = 100 / totalSteps;
 
     const interval = setInterval(() => {
-      if (useStoryStore.getState().isPaused) return;
+      const st = useStoryStore.getState();
+      if (st.isPaused || st.isViewersModalOpen || document.hidden) return;
 
       currentProgressRef.current += stepIncrement;
       if (currentProgressRef.current >= 100) {
@@ -183,7 +227,7 @@ export const StoryViewerModal = () => {
 
   // Video time update listener
   const handleVideoTimeUpdate = () => {
-    if (!videoRef.current || !isVideo || useStoryStore.getState().isPaused) return;
+    if (!videoRef.current || !isVideo || effectivePaused) return;
     const { currentTime, duration } = videoRef.current;
     if (duration > 0) {
       const p = (currentTime / duration) * 100;
@@ -520,14 +564,24 @@ export const StoryViewerModal = () => {
           {/* Video Story View */}
           {currentStory.mediaType === "video" && (
             <div className="relative size-full flex items-center justify-center">
-              {isVideoBuffering && (
-                <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/50">
+              {currentStory.thumbnailUrl && !isMediaLoaded && !videoError && (
+                <img
+                  src={currentStory.thumbnailUrl}
+                  alt="Video thumbnail"
+                  className="absolute inset-0 size-full object-contain opacity-85"
+                />
+              )}
+              {(!isMediaLoaded || isVideoBuffering) && !videoError && (
+                <div className="absolute inset-0 z-20 flex items-center justify-center bg-black/45">
                   <Loader2 className="size-8 text-primary animate-spin" />
                 </div>
               )}
               <video
                 ref={videoRef}
+                key={currentStory._id}
                 src={currentStory.mediaUrl}
+                poster={currentStory.thumbnailUrl || undefined}
+                preload="auto"
                 autoPlay
                 playsInline
                 muted={isMuted}
@@ -547,8 +601,42 @@ export const StoryViewerModal = () => {
                 className="relative max-h-full max-w-full object-contain z-10"
               />
               {videoError && (
-                <div className="absolute inset-0 z-20 flex flex-col items-center justify-center bg-black/80 text-white p-4 text-center">
-                  <span className="text-sm font-semibold">Video playback error</span>
+                <div className="absolute inset-0 z-30 flex flex-col items-center justify-center gap-3 bg-black/85 text-white p-6 text-center">
+                  <span className="text-sm font-semibold">
+                    Unable to play this video story
+                  </span>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        if (advanceTimeoutRef.current) clearTimeout(advanceTimeoutRef.current);
+                        hasAdvancedRef.current = false;
+                        setVideoError(false);
+                        setIsMediaLoaded(false);
+                        setIsVideoBuffering(true);
+                        if (videoRef.current) {
+                          videoRef.current.load();
+                          videoRef.current.play().catch(() => {});
+                        }
+                      }}
+                      className="btn btn-xs btn-primary"
+                    >
+                      Retry
+                    </button>
+                    {hasNext && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          handleNext();
+                        }}
+                        className="btn btn-xs btn-ghost text-white"
+                      >
+                        Next story
+                      </button>
+                    )}
+                  </div>
                 </div>
               )}
             </div>

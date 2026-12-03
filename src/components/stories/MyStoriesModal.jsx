@@ -8,6 +8,7 @@ import {
   Sparkles,
   Loader2,
   ExternalLink,
+  Play,
 } from "lucide-react";
 import { useStoryStore } from "../../store/useStoryStore.js";
 
@@ -133,10 +134,27 @@ export const MyStoriesModal = () => {
                         className="size-full object-cover"
                       />
                     ) : story.mediaType === "video" && story.mediaUrl ? (
-                      <video
-                        src={story.mediaUrl}
-                        className="size-full object-cover"
-                      />
+                      <>
+                        {story.thumbnailUrl ? (
+                          <img
+                            src={story.thumbnailUrl}
+                            alt="Video story thumbnail"
+                            className="size-full object-cover"
+                          />
+                        ) : (
+                          <video
+                            src={story.mediaUrl}
+                            muted
+                            playsInline
+                            preload="metadata"
+                            className="size-full object-cover"
+                          />
+                        )}
+                        <span className="absolute bottom-1 right-1 px-1.5 py-0.5 rounded bg-black/70 text-white text-[9px] font-bold inline-flex items-center gap-0.5">
+                          <Play className="size-2.5 fill-white" />
+                          {story.duration ? `${story.duration}s` : ""}
+                        </span>
+                      </>
                     ) : (
                       <div
                         className="size-full flex items-center justify-center p-1.5 text-center text-[10px] font-bold text-white drop-shadow-xs"

@@ -88,6 +88,56 @@ html::-webkit-scrollbar {
   line-height: 1.4;
 }
 
+/* Direct conversation: calm surfaces, clear fixed chrome, and a single scroll region. */
+.chat-direct-shell {
+  min-height: 0;
+  background: var(--color-base-100);
+  isolation: isolate;
+}
+
+.chat-direct-shell > header {
+  min-height: 62px;
+  height: 62px;
+  padding-inline: clamp(12px, 2vw, 24px);
+  background: color-mix(in srgb, var(--color-base-100) 96%, transparent);
+  border-color: color-mix(in srgb, var(--color-base-content) 8%, transparent);
+  box-shadow: none;
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+}
+
+.chat-direct-shell > header > .pointer-events-none {
+  display: none;
+}
+
+.chat-direct-shell [data-chat-message-list],
+.chat-direct-shell .overscroll-contain {
+  overscroll-behavior: contain;
+  scrollbar-gutter: stable;
+}
+
+.chat-direct-shell [data-chat-composer] {
+  padding-bottom: max(12px, env(safe-area-inset-bottom));
+}
+
+@media (max-width: 640px) {
+  .chat-direct-shell > header {
+    min-height: 58px;
+    height: 58px;
+    padding-inline: 10px;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .chat-direct-shell *,
+  .chat-direct-shell *::before,
+  .chat-direct-shell *::after {
+    scroll-behavior: auto !important;
+    animation-duration: 0.01ms !important;
+    transition-duration: 0.01ms !important;
+  }
+}
+
 @layer utilities {
   @keyframes marquee {
     from {
