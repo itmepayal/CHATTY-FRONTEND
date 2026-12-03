@@ -4,6 +4,7 @@ import { useStoryStore } from "../../store/useStoryStore.js";
 import { useAuthStore } from "../../store/useAuthStore.js";
 import { usePlatformConfigStore } from "../../store/usePlatformConfigStore.js";
 import { SectionHeader } from "../Sidebar/SidebarComponents.jsx";
+import { getFirstActiveStory, getStoryThumbnailUrl } from "../../lib/storyThumbnail.js";
 
 const DEFAULT_AVATAR = "/avatar.png";
 
@@ -64,6 +65,8 @@ export const StoryTray = () => {
     DEFAULT_AVATAR;
 
   const hasMyStories = Boolean(myGroup && myGroup.stories?.length > 0);
+  const myFirstStory = getFirstActiveStory(myGroup?.stories);
+  const myThumbnail = getStoryThumbnailUrl(myFirstStory);
 
   return (
     <div
@@ -151,7 +154,7 @@ export const StoryTray = () => {
               >
                 <div className="size-full rounded-full p-[2px] bg-base-100 flex items-center justify-center overflow-hidden">
                   <img
-                    src={myAvatar}
+                    src={myThumbnail || myAvatar}
                     alt={authUser?.fullName || "My Story"}
                     loading="lazy"
                     className="size-full rounded-full object-cover transition-transform duration-200 group-hover:scale-105"
@@ -197,6 +200,8 @@ export const StoryTray = () => {
               DEFAULT_AVATAR;
             const displayName =
               group.user?.fullName?.split(" ")[0] || group.user?.username || "Friend";
+            const firstStory = getFirstActiveStory(group.stories);
+            const thumbnail = getStoryThumbnailUrl(firstStory);
 
             return (
               <div
@@ -214,7 +219,7 @@ export const StoryTray = () => {
                   >
                     <div className="size-full rounded-full p-[2px] bg-base-100 flex items-center justify-center overflow-hidden">
                       <img
-                        src={avatar}
+                        src={thumbnail || avatar}
                         alt={displayName}
                         loading="lazy"
                         className="size-full rounded-full object-cover transition-transform duration-200 group-hover:scale-105"

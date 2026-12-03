@@ -142,13 +142,6 @@ export const useStoryStore = create((set, get) => ({
       targetStoryIndex = 0;
     }
 
-    if (storyIndex === 0 && targetGroup.stories.length > 1 && !targetGroup.isSelf) {
-      const firstUnviewed = targetGroup.stories.findIndex((s) => !s.hasViewed);
-      if (firstUnviewed > 0) {
-        targetStoryIndex = firstUnviewed;
-      }
-    }
-
     set({
       activeUserIndex: validUserIdx,
       activeStoryIndex: targetStoryIndex,
