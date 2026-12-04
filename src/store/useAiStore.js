@@ -130,10 +130,20 @@ export const useAiStore = create((set, get) => ({
       pick: (d) => ({ value: d.translated }),
     }),
 
-  composeMessage: async ({ intent, tone = "professional", length = "medium", format = "chat" }) => {
+  composeMessage: async ({
+    intent,
+    tone = "professional",
+    length = "medium",
+    format = "chat",
+  }) => {
     set({ isLoading: true, activeAction: "compose" });
     try {
-      const res = await axiosInstance.post("/ai/compose", { intent, tone, length, format });
+      const res = await axiosInstance.post("/ai/compose", {
+        intent,
+        tone,
+        length,
+        format,
+      });
       return unwrap(res).composed;
     } catch (e) {
       toast.error(errorMessage(e));
@@ -146,7 +156,12 @@ export const useAiStore = create((set, get) => ({
   generateEmail: async ({ recipient, subject, points, tone }) => {
     set({ isLoading: true, activeAction: "email" });
     try {
-      const res = await axiosInstance.post("/ai/email", { recipient, subject, points, tone });
+      const res = await axiosInstance.post("/ai/email", {
+        recipient,
+        subject,
+        points,
+        tone,
+      });
       return unwrap(res).email;
     } catch (e) {
       toast.error(errorMessage(e));
@@ -159,7 +174,10 @@ export const useAiStore = create((set, get) => ({
   translateMessage: async (text, targetLanguage = "en") => {
     set({ isLoading: true, activeAction: "translate" });
     try {
-      const res = await axiosInstance.post("/ai/translate", { text, targetLanguage });
+      const res = await axiosInstance.post("/ai/translate", {
+        text,
+        targetLanguage,
+      });
       return unwrap(res).translated;
     } catch (e) {
       toast.error(errorMessage(e));
@@ -171,7 +189,10 @@ export const useAiStore = create((set, get) => ({
 
   fetchSmartReplies: async (messages, lastMessage) => {
     try {
-      const res = await axiosInstance.post("/ai/smart-reply", { messages, lastMessage });
+      const res = await axiosInstance.post("/ai/smart-reply", {
+        messages,
+        lastMessage,
+      });
       const suggestions = unwrap(res).suggestions || [];
       set({ smartReplies: suggestions });
       return suggestions;
@@ -196,7 +217,10 @@ export const useAiStore = create((set, get) => ({
   summarizeConversation: async (messages, title) => {
     set({ isLoading: true, activeAction: "summarize_conv" });
     try {
-      const res = await axiosInstance.post("/ai/conversation/summarize", { messages, title });
+      const res = await axiosInstance.post("/ai/conversation/summarize", {
+        messages,
+        title,
+      });
       return unwrap(res);
     } catch (e) {
       toast.error(errorMessage(e));
@@ -208,7 +232,10 @@ export const useAiStore = create((set, get) => ({
 
   extractTasks: async (text, chatId) => {
     try {
-      const res = await axiosInstance.post("/ai/productivity/tasks/extract", { text, chatId });
+      const res = await axiosInstance.post("/ai/productivity/tasks/extract", {
+        text,
+        chatId,
+      });
       const tasks = unwrap(res).tasks || [];
       if (tasks.length > 0) {
         set((s) => ({ tasks: [...tasks, ...s.tasks] }));
@@ -222,7 +249,9 @@ export const useAiStore = create((set, get) => ({
 
   fetchTasks: async (status) => {
     try {
-      const res = await axiosInstance.get("/ai/productivity/tasks", { params: { status } });
+      const res = await axiosInstance.get("/ai/productivity/tasks", {
+        params: { status },
+      });
       const tasks = unwrap(res) || [];
       set({ tasks });
       return tasks;
@@ -233,7 +262,10 @@ export const useAiStore = create((set, get) => ({
 
   updateTaskStatus: async (taskId, status) => {
     try {
-      const res = await axiosInstance.patch(`/ai/productivity/tasks/${taskId}`, { status });
+      const res = await axiosInstance.patch(
+        `/ai/productivity/tasks/${taskId}`,
+        { status },
+      );
       const updated = unwrap(res);
       set((s) => ({
         tasks: s.tasks.map((t) => (t._id === taskId ? updated : t)),
@@ -273,7 +305,10 @@ export const useAiStore = create((set, get) => ({
       set({ usage, isUsageLoading: false });
       return usage;
     } catch (e) {
-      set({ usageError: getAiErrorMessage(e, "Could not load AI usage."), isUsageLoading: false });
+      set({
+        usageError: getAiErrorMessage(e, "Could not load AI usage."),
+        isUsageLoading: false,
+      });
       return null;
     }
   },
@@ -281,7 +316,10 @@ export const useAiStore = create((set, get) => ({
   chatWithAi: async (message, conversationId = null) => {
     set({ isLoading: true, activeAction: "chat" });
     try {
-      const res = await axiosInstance.post("/ai/chat", { message, conversationId });
+      const res = await axiosInstance.post("/ai/chat", {
+        message,
+        conversationId,
+      });
       return unwrap(res);
     } catch (e) {
       toast.error(errorMessage(e));
@@ -293,7 +331,9 @@ export const useAiStore = create((set, get) => ({
 
   fetchHistory: async (conversationId) => {
     try {
-      const res = await axiosInstance.get("/ai/history", { params: { conversationId } });
+      const res = await axiosInstance.get("/ai/history", {
+        params: { conversationId },
+      });
       const conversations = unwrap(res);
       set({ conversations });
       return conversations;
@@ -335,7 +375,10 @@ export const useAiStore = create((set, get) => ({
   groupSummarize: async (messages, groupName) => {
     set({ isLoading: true, activeAction: "group_summarize" });
     try {
-      const res = await axiosInstance.post("/ai/group/summarize", { messages, groupName });
+      const res = await axiosInstance.post("/ai/group/summarize", {
+        messages,
+        groupName,
+      });
       return unwrap(res);
     } catch (e) {
       toast.error(errorMessage(e));
@@ -348,7 +391,10 @@ export const useAiStore = create((set, get) => ({
   communityAssistant: async (query, guidelines) => {
     set({ isLoading: true, activeAction: "community_assistant" });
     try {
-      const res = await axiosInstance.post("/ai/community/assistant", { query, guidelines });
+      const res = await axiosInstance.post("/ai/community/assistant", {
+        query,
+        guidelines,
+      });
       return unwrap(res).reply;
     } catch (e) {
       toast.error(errorMessage(e));
@@ -361,7 +407,10 @@ export const useAiStore = create((set, get) => ({
   createAnnouncement: async (topic, keyPoints) => {
     set({ isLoading: true, activeAction: "announcement" });
     try {
-      const res = await axiosInstance.post("/ai/group/announcement", { topic, keyPoints });
+      const res = await axiosInstance.post("/ai/group/announcement", {
+        topic,
+        keyPoints,
+      });
       return unwrap(res).announcement;
     } catch (e) {
       toast.error(errorMessage(e));
@@ -385,7 +434,10 @@ export const useAiStore = create((set, get) => ({
 
   updatePreferences: async (prefs) => {
     try {
-      const res = await axiosInstance.patch("/ai/personalization/preferences", prefs);
+      const res = await axiosInstance.patch(
+        "/ai/personalization/preferences",
+        prefs,
+      );
       toast.success("AI preferences saved.");
       return unwrap(res);
     } catch (e) {
