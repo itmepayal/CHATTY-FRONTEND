@@ -1,6 +1,5 @@
 import { create } from "zustand";
 import { usePrivacyStore } from "./usePrivacyStore.js";
-import { useAppLockStore } from "./useAppLockStore.js";
 import { axiosInstance, setUnlockTokenProvider } from "../lib/axios.js";
 import { customToast as toast } from "../components/toast/customToastService.js";
 
@@ -26,7 +25,9 @@ export const useChatLockStore = create((set, get) => ({
       import("./useChatStore.js").then(({ useChatStore }) => {
         useChatStore.setState({ messages: [] });
       });
-    } catch {}
+    } catch {
+      // Store cleanup is best effort during lock transitions.
+    }
   },
 
   getUnlockToken: (chatId) => {
@@ -37,8 +38,7 @@ export const useChatLockStore = create((set, get) => ({
     if (tokens["app"]) {
       return tokens["app"];
     }
-    const appLockToken = useAppLockStore.getState?.().unlockToken;
-    return appLockToken || null;
+    return null;
   },
 
   openUnlockModal: (chatId) => {
@@ -82,13 +82,10 @@ export const useChatLockStore = create((set, get) => ({
     const cid = chatId ? String(chatId) : "app";
     const normalizedPin = typeof pin === "string" ? pin : String(pin ?? "");
     try {
-      const { getBrowserDeviceId } = await import("../lib/appLockStorage.js");
       const res = await axiosInstance.post("/users/lock/verify", {
         pin: normalizedPin,
         chatId: cid !== "app" ? cid : undefined,
         scope: cid,
-        deviceId: getBrowserDeviceId(),
-        platform: "web",
       });
 
       const unlockToken = res.data?.data?.unlockToken;
@@ -102,15 +99,6 @@ export const useChatLockStore = create((set, get) => ({
           activeLockModalChatId: null,
         };
       });
-
-      // If scope is "app", also unlock useAppLockStore
-      if (cid === "app") {
-        useAppLockStore.setState({
-          isLocked: false,
-          isUnlockedThisSession: true,
-          unlockToken,
-        });
-      }
 
       return true;
     } catch (err) {
@@ -140,7 +128,9 @@ export const useChatLockStore = create((set, get) => ({
           useChatStore.setState({ messages: [] });
         }
       });
-    } catch {}
+    } catch {
+      // The chat store may not be available during teardown.
+    }
   },
 
   enableLockWithPin: async (chatId, pin) => {
@@ -148,21 +138,17 @@ export const useChatLockStore = create((set, get) => ({
     const cid = String(chatId);
 
     const p = usePrivacyStore.getState().privacy;
-    const isServerConfigured = Boolean(
-      p?.appLockEnabled ||
-      p?.chatLockEnabled ||
-      useAppLockStore.getState().isConfigured,
-    );
-    if (!isServerConfigured) {
-      toast.error(
-        "Please configure an App Lock PIN in Settings > Privacy first.",
-      );
-      return false;
+    if (!p?.chatLockEnabled) {
+      try {
+        await axiosInstance.post("/users/lock/setup", { pin: String(pin), scope: "chat" });
+      } catch (err) {
+        toast.error(err.response?.data?.message || "Failed to configure Chat Lock PIN.");
+        return false;
+      }
+    } else {
+      const unlocked = await get().unlockChatWithPin(cid, pin);
+      if (!unlocked) return false;
     }
-
-    // Verify PIN first
-    const unlocked = await get().unlockChatWithPin(cid, pin);
-    if (!unlocked) return false;
 
     const current = (usePrivacyStore.getState().privacy?.lockedChats || []).map(
       String,
@@ -225,18 +211,6 @@ export const useChatLockStore = create((set, get) => ({
       return false;
     } else {
       // Enabling lock
-      const p = usePrivacyStore.getState().privacy;
-      const isConfigured = Boolean(
-        p?.appLockEnabled ||
-        p?.chatLockEnabled ||
-        useAppLockStore.getState().isConfigured,
-      );
-      if (!isConfigured) {
-        toast.error(
-          "Please configure an App Lock PIN in Settings > Privacy first.",
-        );
-        return false;
-      }
       get().openUnlockModal(cid);
       return false;
     }

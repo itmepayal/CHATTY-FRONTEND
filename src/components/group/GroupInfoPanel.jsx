@@ -19,13 +19,10 @@ import { axiosInstance } from "../../lib/axios.js";
 import { useAuthStore } from "../../store/useAuthStore";
 import { usePrivacyStore } from "../../store/usePrivacyStore";
 import { useChatLockStore } from "../../store/useChatLockStore";
-import { useAppLockStore } from "../../store/useAppLockStore";
 import { VerifyPinModal } from "../Chat/userInfo/UserInfoPrivacySection.jsx";
 import SecurityLockToggle from "../common/SecurityLockToggle.jsx";
-import { customToast as toast } from "../toast/customToastService.js";
 
 import {
-  parseDate,
   formatDate,
   prettyLink,
   toIds,
@@ -39,7 +36,7 @@ const GroupInfoPanel = ({
   open,
   onToggle,
   onManage,
-  hasActiveThread = false,
+  hasActiveThread: _hasActiveThread = false,
 }) => {
   const { selectedGroup: group, groupMessages, pinnedMessages = [] } = useGroupStore();
   const { authUser, onlineUsers, hiddenUsers } = useAuthStore();
@@ -51,7 +48,6 @@ const GroupInfoPanel = ({
   const groupId = group ? String(group._id ?? group.id) : null;
   const enableLockWithPin = useChatLockStore((s) => s.enableLockWithPin);
   const disableLockWithPin = useChatLockStore((s) => s.disableLockWithPin);
-  const isAppLockConfigured = useAppLockStore((s) => s.isConfigured);
 
   const isLocked = usePrivacyStore((s) => {
     if (!groupId) return false;
@@ -132,15 +128,11 @@ const GroupInfoPanel = ({
   const handleToggleLockClick = (targetChecked) => {
     if (isSavingLock || !groupId) return;
 
-    if (isLocked) {
+    if (!targetChecked) {
       // Disabling lock
       setAuthModalConfig({ open: true, mode: "disable" });
     } else {
       // Enabling lock
-      if (!isAppLockConfigured) {
-        toast.error("Please configure an App Lock PIN in Settings > Privacy first.");
-        return;
-      }
       setAuthModalConfig({ open: true, mode: "enable" });
     }
   };

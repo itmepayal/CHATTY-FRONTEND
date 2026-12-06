@@ -201,7 +201,6 @@ export const rotateKeyRecord = async (
 };
 
 const PLAINTEXT_CACHE_PREFIX = "chatty_e2ee_plaintext_";
-const MAX_LOCAL_PLAINTEXT_CACHE = 500;
 const memoryPlaintextCache = new Map();
 
 export const getCachedPlaintext = (userId, messageId) => {
@@ -212,20 +211,6 @@ export const getCachedPlaintext = (userId, messageId) => {
   if (memoryPlaintextCache.has(memKey)) {
     return memoryPlaintextCache.get(memKey);
   }
-  try {
-    if (typeof localStorage !== "undefined") {
-      const raw = localStorage.getItem(`${PLAINTEXT_CACHE_PREFIX}${uid}`);
-      if (raw) {
-        const parsed = JSON.parse(raw);
-        if (parsed && typeof parsed === "object" && typeof parsed[mid] === "string") {
-          memoryPlaintextCache.set(memKey, parsed[mid]);
-          return parsed[mid];
-        }
-      }
-    }
-  } catch {
-    // ignore storage read issues
-  }
   return null;
 };
 
@@ -234,25 +219,6 @@ export const setCachedPlaintext = (userId, messageId, plaintext) => {
   const uid = String(userId);
   const mid = String(messageId);
   memoryPlaintextCache.set(`${uid}:${mid}`, plaintext);
-  try {
-    if (typeof localStorage !== "undefined") {
-      const key = `${PLAINTEXT_CACHE_PREFIX}${uid}`;
-      const raw = localStorage.getItem(key);
-      const map = raw ? JSON.parse(raw) : {};
-      const next = map && typeof map === "object" ? map : {};
-      delete next[mid];
-      next[mid] = plaintext;
-      const keys = Object.keys(next);
-      if (keys.length > MAX_LOCAL_PLAINTEXT_CACHE) {
-        for (const oldKey of keys.slice(0, keys.length - MAX_LOCAL_PLAINTEXT_CACHE)) {
-          delete next[oldKey];
-        }
-      }
-      localStorage.setItem(key, JSON.stringify(next));
-    }
-  } catch {
-    // ignore quota issues
-  }
 };
 
 export const clearPlaintextCache = (userId) => {
@@ -290,13 +256,10 @@ export const hasKeyRecord = async (userId) => {
  */
 export const generateRecoveryKey = () => {
   const bytes = new Uint8Array(32);
-  if (typeof crypto !== "undefined" && crypto.getRandomValues) {
-    crypto.getRandomValues(bytes);
-  } else {
-    for (let i = 0; i < 32; i++) {
-      bytes[i] = Math.floor(Math.random() * 256);
-    }
+  if (typeof crypto === "undefined" || !crypto.getRandomValues) {
+    throw new Error("Secure randomness is unavailable; encryption setup is disabled.");
   }
+  crypto.getRandomValues(bytes);
   const hex = Array.from(bytes)
     .map((b) => b.toString(16).padStart(2, "0"))
     .join("")

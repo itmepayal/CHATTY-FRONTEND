@@ -4,7 +4,6 @@ import { Lock, Loader2, X, Delete } from "lucide-react";
 import { motion } from "framer-motion";
 import { Section } from "./UserInfoUI.jsx";
 import { useChatLockStore } from "../../../store/useChatLockStore.js";
-import { useAppLockStore } from "../../../store/useAppLockStore.js";
 import { usePrivacyStore } from "../../../store/usePrivacyStore.js";
 import { customToast as toast } from "../../toast/customToastService.js";
 import SecurityLockToggle from "../../common/SecurityLockToggle.jsx";
@@ -164,7 +163,6 @@ export const VerifyPinModal = ({
 export const UserInfoPrivacySection = ({ selectedId }) => {
   const enableLockWithPin = useChatLockStore((s) => s.enableLockWithPin);
   const disableLockWithPin = useChatLockStore((s) => s.disableLockWithPin);
-  const isAppLockConfigured = useAppLockStore((s) => s.isConfigured);
 
   // Single reliable source of truth for the selected conversation's lock status
   const isChatLocked = usePrivacyStore((s) => {
@@ -182,17 +180,10 @@ export const UserInfoPrivacySection = ({ selectedId }) => {
   const handleToggleClick = (targetChecked) => {
     if (isSaving || !selectedId) return;
 
-    if (isChatLocked) {
+    if (!targetChecked) {
       // Disabling lock
       setAuthModalConfig({ open: true, mode: "disable" });
     } else {
-      // Enabling lock: ensure App Lock PIN is configured on this device
-      if (!isAppLockConfigured) {
-        toast.error(
-          "Please configure an App Lock PIN in Settings > Privacy first.",
-        );
-        return;
-      }
       setAuthModalConfig({ open: true, mode: "enable" });
     }
   };

@@ -27,9 +27,11 @@ function computeThemePopoverRect(rect, vw, vh) {
 }
 
 describe("CHATTY Admin Theme Selector & Registry Verification", () => {
-  it("preserves all 35 registered DaisyUI themes without omissions", () => {
-    assert.equal(THEMES_LIST.length, 35);
-    assert.equal(THEME.length, 35);
+  it("preserves all 36 shared themes without omissions", () => {
+    assert.equal(THEMES_LIST.length, 36);
+    assert.equal(THEME.length, 36);
+    assert.ok(THEME.includes("brand"));
+    assert.ok(THEME.includes("winter"));
     for (const t of THEME) {
       assert.ok(THEMES_LIST.includes(t), `Missing theme in THEMES_LIST: ${t}`);
     }

@@ -1,4 +1,5 @@
 export const THEME = [
+  "brand",
   "light",
   "dark",
   "cupcake",

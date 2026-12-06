@@ -26,6 +26,7 @@ import { UserInfoProfileHeader } from "./userInfo/UserInfoProfileHeader.jsx";
 import { UserInfoOverviewSection } from "./userInfo/UserInfoOverviewSection.jsx";
 import { UserInfoPrivacySection } from "./userInfo/UserInfoPrivacySection.jsx";
 import { UserInfoSharedSection } from "./userInfo/UserInfoSharedSection.jsx";
+import UserInfoBadgesSection from "./userInfo/UserInfoBadgesSection.jsx";
 
 const URL_RE = /https?:\/\/[^\s<>"')]+/gi;
 
@@ -334,6 +335,8 @@ const UserInfoPanel = ({ open, onToggle }) => {
             chattingSince={chattingSince}
             memberSince={memberSince}
           />
+
+          <UserInfoBadgesSection userId={selectedId} />
 
           <div className="border-t border-base-300" />
 

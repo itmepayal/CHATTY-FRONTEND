@@ -23,6 +23,9 @@ const files = [
   ["BadgeAuditLogsTab.tsx", "src/admin/components/badges/BadgeAuditLogsTab.tsx", "tsx"],
   ["useBadgeStore.js", "src/store/useBadgeStore.js", "js"],
   ["IllustratedBadge.jsx", "src/components/badges/IllustratedBadge.jsx", "jsx"],
+  ["AchievementCard.jsx", "src/components/badges/AchievementCard.jsx", "jsx"],
+  ["BadgeDetailModal.jsx", "src/components/badges/BadgeDetailModal.jsx", "jsx"],
+  ["UserInfoBadgesSection.jsx", "src/components/Chat/userInfo/UserInfoBadgesSection.jsx", "jsx"],
 ];
 
 const sources = Object.fromEntries(
@@ -41,6 +44,20 @@ describe("CHATTY Enterprise Super Admin Badges UI & API Verification", () => {
       const result = transformSync(src, { loader, format: "esm" });
       assert.ok(result.code.length > 0, `Expected compiled output for ${name}`);
     }
+  });
+
+  it("renders contact badges from the selected user's privacy-filtered response and handles all request states", () => {
+    const source = sources["UserInfoBadgesSection.jsx"].src;
+    assert.match(source, /const userKey = String\(userId/);
+    assert.match(source, /fetchUserBadges\(userKey\)/);
+    assert.match(source, /status\?\.loading/);
+    assert.match(source, /status\?\.error/);
+    assert.match(source, /data\?\.visibility === "hidden"/);
+    assert.match(source, /No badges earned yet/);
+    assert.match(source, /This user's badges aren't available to you/);
+    assert.match(source, /<AchievementCard/);
+    assert.match(source, /<BadgeDetailModal/);
+    assert.match(source, /readOnly/);
   });
 
   it("exposes all enterprise badge governance API methods in adminApi.ts", () => {

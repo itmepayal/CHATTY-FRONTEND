@@ -800,6 +800,20 @@ export const useAuthStore = create((set, get) => ({
 
     socket.on("session:revoked", ({ sessionId }) => {
       console.log("[security] session revoked:", sessionId);
+      let currentSessionId = null;
+      try {
+        const token = get().authUser?.token?.accessToken;
+        const payload = token?.split(".")?.[1];
+        if (payload) {
+          const normalized = payload.replace(/-/g, "+").replace(/_/g, "/");
+          currentSessionId = JSON.parse(atob(normalized)).sessionId || null;
+        }
+      } catch {
+        currentSessionId = null;
+      }
+      if (!sessionId || String(sessionId) !== String(currentSessionId || "")) {
+        return;
+      }
       window.dispatchEvent(
         new CustomEvent("chatty:session-revoked", { detail: { sessionId } }),
       );

@@ -24,6 +24,7 @@ import { registerProtocolHandlerIfSupported } from "./utils/deepLink";
 
 import { useAuthStore } from "./store/useAuthStore";
 import { useChatStore } from "./store/useChatStore";
+import { useAppearanceStore } from "./store/useAppearanceStore.js";
 import { useGroupStore } from "./store/useGroupStore";
 import ChattyLoader from "./components/common/ChattyLoader";
 
@@ -109,7 +110,7 @@ const App = () => {
       useChatLockStore.getState().reset?.();
       usePrivacyStore.getState().resetPrivacy?.();
     }
-  }, [authUser?._id, authUser?.id]);
+  }, [authUser]);
 
   useEffect(() => {
     if (!socket || !authUser) return;
@@ -138,6 +139,12 @@ const App = () => {
         useGiftStore.getState().fetchWallet();
       }
     };
+    const onAppearanceUpdated = (payload) => {
+      const eventUserId = String(payload?.userId ?? "");
+      const currentUserId = String(authUser?._id ?? authUser?.id ?? "");
+      if (eventUserId && currentUserId && eventUserId !== currentUserId) return;
+      useAppearanceStore.getState().applyRemoteAppearance(payload?.appearance ?? payload);
+    };
 
     socket.on("badge:unlocked", onBadgeUnlocked);
     socket.on("achievement:completed", onBadgeUnlocked);
@@ -147,6 +154,7 @@ const App = () => {
     socket.on("badge:catalog:updated", onBadgeCatalogUpdated);
     socket.on("message:gift:received", onGiftReceived);
     socket.on("gift:wallet:updated", onGiftWalletUpdated);
+    socket.on("settings:appearance:updated", onAppearanceUpdated);
 
     return () => {
       useChatStore.getState().unSubscribeFromMessage();
@@ -159,8 +167,26 @@ const App = () => {
       socket.off("badge:catalog:updated", onBadgeCatalogUpdated);
       socket.off("message:gift:received", onGiftReceived);
       socket.off("gift:wallet:updated", onGiftWalletUpdated);
+      socket.off("settings:appearance:updated", onAppearanceUpdated);
     };
   }, [socket, authUser]);
+
+  useEffect(() => {
+    if (!authUser) return undefined;
+    const refreshAppearance = () => {
+      if (document.visibilityState === "visible") {
+        void useAppearanceStore.getState().fetchAppearance();
+      }
+    };
+    window.addEventListener("focus", refreshAppearance);
+    window.addEventListener("online", refreshAppearance);
+    document.addEventListener("visibilitychange", refreshAppearance);
+    return () => {
+      window.removeEventListener("focus", refreshAppearance);
+      window.removeEventListener("online", refreshAppearance);
+      document.removeEventListener("visibilitychange", refreshAppearance);
+    };
+  }, [authUser]);
 
   useGroupCallListeners();
 

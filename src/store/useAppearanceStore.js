@@ -23,12 +23,15 @@ const VALID_VALUES = {
   timeFormat: new Set(["12h", "24h"]),
 };
 
-const THEME_CACHE_KEY = "chatty-theme";
+const THEME_CACHE_PREFIX = "chatty-theme:";
+const PENDING_THEME_PREFIX = "chatty-theme-pending:";
+let activeUserId = null;
+let fetchSequence = 0;
 
-// Last used theme from localStorage (falls back to default if missing/invalid)
-const getCachedTheme = () => {
+const getCachedTheme = (userId = activeUserId) => {
+  if (!userId) return APPEARANCE_DEFAULTS.theme;
   try {
-    const t = localStorage.getItem(THEME_CACHE_KEY);
+    const t = localStorage.getItem(`${THEME_CACHE_PREFIX}${userId}`);
     return VALID_THEMES.has(t) ? t : APPEARANCE_DEFAULTS.theme;
   } catch {
     return APPEARANCE_DEFAULTS.theme;
@@ -42,19 +45,26 @@ const saveQueues = Object.create(null);
 let confirmedAppearance = { ...APPEARANCE_DEFAULTS, theme: getCachedTheme() };
 let pendingSaves = 0;
 
-export const applyTheme = (theme) => {
+export const applyTheme = (theme, userId = activeUserId) => {
   if (!VALID_THEMES.has(theme)) return;
   document.documentElement.setAttribute("data-theme", theme);
   try {
-    localStorage.setItem(THEME_CACHE_KEY, theme);
-  } catch {}
+    if (userId) localStorage.setItem(`${THEME_CACHE_PREFIX}${userId}`, theme);
+  } catch {
+    // Local storage may be unavailable in restricted browser contexts.
+  }
 };
 
 const queueSave = (key, value) => {
-  const request = (saveQueues[key] ?? Promise.resolve())
+  const userId = activeUserId;
+  const queueKey = `${userId ?? "anonymous"}:${key}`;
+  const request = (saveQueues[queueKey] ?? Promise.resolve())
     .catch(() => {})
-    .then(() => axiosInstance.patch("/users/appearance", { [key]: value }));
-  saveQueues[key] = request;
+    .then(() => {
+      if (userId && activeUserId !== userId) throw new Error("Appearance update belongs to a previous account.");
+      return axiosInstance.patch("/users/appearance", { [key]: value });
+    });
+  saveQueues[queueKey] = request;
   return request;
 };
 
@@ -64,11 +74,46 @@ export const useAppearanceStore = create((set, get) => ({
   isSaving: false,
 
   fetchAppearance: async () => {
+    const requestSequence = ++fetchSequence;
+    const requestUserId = activeUserId;
     set({ isLoading: true });
     try {
+      if (requestUserId) {
+        let pendingTheme = null;
+        try {
+          pendingTheme = localStorage.getItem(`${PENDING_THEME_PREFIX}${requestUserId}`);
+        } catch {
+          // Continue with the server read when local storage is unavailable.
+        }
+        if (VALID_THEMES.has(pendingTheme)) {
+          set({ appearance: { ...get().appearance, theme: pendingTheme } });
+          applyTheme(pendingTheme, requestUserId);
+          try {
+            const pendingRes = await axiosInstance.patch("/users/appearance", { theme: pendingTheme });
+            if (requestSequence !== fetchSequence || requestUserId !== activeUserId) return;
+            const saved = pendingRes?.data?.data?.appearance ?? pendingRes?.data?.data ?? {};
+            const merged = { ...confirmedAppearance, ...saved, theme: saved.theme ?? pendingTheme };
+            confirmedAppearance = merged;
+            set({ appearance: merged });
+            applyTheme(merged.theme, requestUserId);
+            localStorage.removeItem(`${PENDING_THEME_PREFIX}${requestUserId}`);
+            return;
+          } catch (err) {
+            if (!err?.response) return;
+            try {
+              localStorage.removeItem(`${PENDING_THEME_PREFIX}${requestUserId}`);
+            } catch {
+              // Ignore cache cleanup failures; the server remains authoritative.
+            }
+            set({ appearance: { ...get().appearance, theme: confirmedAppearance.theme } });
+            applyTheme(confirmedAppearance.theme, requestUserId);
+          }
+        }
+      }
       const res = await axiosInstance.get("/users/appearance", {
         withCredentials: true,
       });
+      if (requestSequence !== fetchSequence || requestUserId !== activeUserId) return;
       const data = res?.data?.data?.appearance ?? res?.data?.data ?? {};
       if (data.density === "cozy") data.density = "comfortable";
       const merged = { ...APPEARANCE_DEFAULTS, ...data };
@@ -76,9 +121,11 @@ export const useAppearanceStore = create((set, get) => ({
       set({ appearance: merged });
       applyTheme(merged.theme);
     } catch (err) {
-      console.error("[appearance] fetch failed:", err?.message);
+      if (requestSequence === fetchSequence && requestUserId === activeUserId) {
+        console.error("[appearance] fetch failed:", err?.message);
+      }
     } finally {
-      set({ isLoading: false });
+      if (requestSequence === fetchSequence) set({ isLoading: false });
     }
   },
 
@@ -90,6 +137,7 @@ export const useAppearanceStore = create((set, get) => ({
     if (!VALID_VALUES[key]?.has(normalized)) return;
 
     const revision = ++revisions[key];
+    const userId = activeUserId;
 
     set({ appearance: { ...get().appearance, [key]: normalized } });
     if (key === "theme") applyTheme(normalized);
@@ -99,7 +147,7 @@ export const useAppearanceStore = create((set, get) => ({
     try {
       const res = await queueSave(key, normalized);
       const saved = res?.data?.data?.appearance ?? res?.data?.data ?? {};
-      if (revisions[key] === revision) {
+      if (activeUserId === userId && revisions[key] === revision) {
         const savedVal = saved[key] === "cozy" ? "comfortable" : (saved[key] ?? normalized);
         confirmedAppearance = {
           ...confirmedAppearance,
@@ -111,9 +159,25 @@ export const useAppearanceStore = create((set, get) => ({
         };
         set({ appearance });
         if (key === "theme") applyTheme(appearance.theme);
+        if (key === "theme" && userId) {
+          try {
+            localStorage.removeItem(`${PENDING_THEME_PREFIX}${userId}`);
+          } catch {
+            // Ignore local cache cleanup failures after a successful save.
+          }
+        }
       }
     } catch (err) {
-      if (revisions[key] === revision) {
+      if (activeUserId === userId && revisions[key] === revision) {
+        if (key === "theme" && userId && !err?.response) {
+          try {
+            localStorage.setItem(`${PENDING_THEME_PREFIX}${userId}`, normalized);
+          } catch {
+            // Keep the optimistic theme in memory when cache writes fail.
+          }
+          toast.info("Theme saved offline. It will sync when you reconnect.");
+          return;
+        }
         const appearance = {
           ...get().appearance,
           [key]: confirmedAppearance[key],
@@ -131,6 +195,7 @@ export const useAppearanceStore = create((set, get) => ({
   },
 
   resetAppearance: async () => {
+    const userId = activeUserId;
     Object.keys(revisions).forEach((k) => revisions[k]++);
 
     const previous = { ...confirmedAppearance };
@@ -142,11 +207,20 @@ export const useAppearanceStore = create((set, get) => ({
     set({ isSaving: true });
     try {
       const res = await axiosInstance.patch("/users/appearance", defaults);
+      if (activeUserId !== userId) return;
       const saved = res?.data?.data?.appearance ?? res?.data?.data ?? {};
       confirmedAppearance = { ...defaults, ...saved };
+      if (userId) {
+        try {
+          localStorage.removeItem(`${PENDING_THEME_PREFIX}${userId}`);
+        } catch {
+          // Ignore local cache cleanup failures after a successful reset.
+        }
+      }
       set({ appearance: confirmedAppearance });
       applyTheme(confirmedAppearance.theme);
     } catch (err) {
+      if (activeUserId !== userId) return;
       confirmedAppearance = previous;
       set({ appearance: previous });
       applyTheme(previous.theme);
@@ -158,9 +232,20 @@ export const useAppearanceStore = create((set, get) => ({
   },
 
   reset: () => {
+    fetchSequence++;
+    const previousUserId = activeUserId;
+    activeUserId = null;
+    if (previousUserId) {
+      try {
+        localStorage.removeItem(`${THEME_CACHE_PREFIX}${previousUserId}`);
+        localStorage.removeItem(`${PENDING_THEME_PREFIX}${previousUserId}`);
+      } catch {
+        // Ignore unavailable local storage during logout.
+      }
+    }
     Object.keys(revisions).forEach((k) => revisions[k]++);
     Object.keys(saveQueues).forEach((k) => delete saveQueues[k]);
-    const theme = getCachedTheme();
+    const theme = APPEARANCE_DEFAULTS.theme;
     confirmedAppearance = { ...APPEARANCE_DEFAULTS, theme };
     pendingSaves = 0;
     set({
@@ -171,8 +256,54 @@ export const useAppearanceStore = create((set, get) => ({
     document.documentElement.setAttribute("data-theme", theme);
   },
 
+  applyRemoteAppearance: (raw) => {
+    const data = raw?.appearance ?? raw;
+    if (!data || typeof data !== "object") return;
+    const rawTheme = data.theme;
+    if (!VALID_THEMES.has(rawTheme)) return;
+    if (activeUserId) {
+      try {
+        if (localStorage.getItem(`${PENDING_THEME_PREFIX}${activeUserId}`)) return;
+      } catch {
+        // Use the incoming appearance if pending state cannot be read locally.
+      }
+    }
+    const merged = {
+      ...confirmedAppearance,
+      ...data,
+      theme: rawTheme,
+    };
+    confirmedAppearance = merged;
+    set({ appearance: merged });
+    applyTheme(merged.theme);
+    if (activeUserId) {
+      try {
+        localStorage.setItem(`${THEME_CACHE_PREFIX}${activeUserId}`, merged.theme);
+      } catch {
+        // The server remains authoritative when local caching is unavailable.
+      }
+    }
+  },
+
   initFromUser: (user) => {
     if (!user) return;
+
+    const nextUserId = String(user._id ?? user.id ?? "");
+    if (nextUserId && nextUserId !== activeUserId) {
+      fetchSequence++;
+      const previousUserId = activeUserId;
+      activeUserId = nextUserId;
+      if (previousUserId) {
+        try {
+          localStorage.removeItem(`${THEME_CACHE_PREFIX}${previousUserId}`);
+          localStorage.removeItem(`${PENDING_THEME_PREFIX}${previousUserId}`);
+        } catch {
+          // Ignore unavailable local storage during account switching.
+        }
+      }
+      Object.keys(revisions).forEach((key) => revisions[key]++);
+      Object.keys(saveQueues).forEach((key) => delete saveQueues[key]);
+    }
 
     const rawTheme = user.theme ?? user.appearanceTheme;
     if (rawTheme === undefined) {
@@ -210,5 +341,6 @@ export const useAppearanceStore = create((set, get) => ({
     confirmedAppearance = merged;
     set({ appearance: merged });
     applyTheme(merged.theme);
+    get().fetchAppearance();
   },
 }));

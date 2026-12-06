@@ -1,10 +1,11 @@
 /**
  * Appearance Configuration
- * Centralized registry for all 35 DaisyUI themes, typography scales,
+ * Centralized registry for shared themes, typography scales,
  * bubble styling, layout density, and timestamp options.
  */
 
 export const THEMES_LIST = Object.freeze([
+  "brand",
   "light",
   "dark",
   "cupcake",

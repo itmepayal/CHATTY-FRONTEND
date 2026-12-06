@@ -6,7 +6,7 @@ import BadgeIcon from "./BadgeIcon.jsx";
 import IllustratedBadge from "./IllustratedBadge.jsx";
 import { useBadgeStore } from "../../store/useBadgeStore.js";
 
-export default function BadgeDetailModal({ badge, isOwned = false, isFeatured = false, onClose }) {
+export default function BadgeDetailModal({ badge, isOwned = false, isFeatured = false, readOnly = false, onClose }) {
   const { setFeaturedBadge } = useBadgeStore();
 
   React.useEffect(() => {
@@ -136,7 +136,7 @@ export default function BadgeDetailModal({ badge, isOwned = false, isFeatured = 
               </div>
             )}
 
-            {/* Ownership and Showcase Controls */}
+            {/* Contact profile details are read-only; owners can still showcase badges elsewhere. */}
             <div className="mt-6 pt-4 border-t border-base-300 flex items-center justify-between gap-3">
               <div className="flex items-center gap-1.5 text-xs text-base-content/70">
                 {isOwned ? (
@@ -154,7 +154,7 @@ export default function BadgeDetailModal({ badge, isOwned = false, isFeatured = 
                 )}
               </div>
 
-              {isOwned ? (
+              {readOnly ? null : isOwned ? (
                 <button
                   onClick={handleToggleFeatured}
                   className={`btn btn-sm rounded-xl font-medium ${

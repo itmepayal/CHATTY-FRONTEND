@@ -2,6 +2,8 @@ import { create } from "zustand";
 import { axiosInstance } from "../lib/axios.js";
 import { customToast as toast } from "../components/toast/customToastService.js";
 
+const userBadgeRequestVersions = new Map();
+
 export const useBadgeStore = create((set, get) => ({
   catalog: [],
   categories: [],
@@ -21,6 +23,7 @@ export const useBadgeStore = create((set, get) => ({
     badgeVisibility: "public",
   },
   userBadgesMap: {}, // userId -> { badges: [], featuredBadge: null }
+  userBadgeStatusMap: {}, // userId -> { loading, error }
   featuredBadge: null,
   badgeVisibility: "public",
   loading: false,
@@ -94,20 +97,43 @@ export const useBadgeStore = create((set, get) => ({
 
   fetchUserBadges: async (userId) => {
     if (!userId) return null;
+    const key = String(userId);
+    const version = (userBadgeRequestVersions.get(key) || 0) + 1;
+    userBadgeRequestVersions.set(key, version);
+    set((state) => ({
+      userBadgeStatusMap: {
+        ...state.userBadgeStatusMap,
+        [key]: { loading: true, error: null },
+      },
+    }));
     try {
       const res = await axiosInstance.get(`/badges/user/${userId}`);
       if (res.data?.success) {
         const data = res.data.data;
-        set((state) => ({
-          userBadgesMap: {
-            ...state.userBadgesMap,
-            [userId]: data,
-          },
-        }));
+        if (userBadgeRequestVersions.get(key) === version) {
+          set((state) => ({
+            userBadgesMap: { ...state.userBadgesMap, [key]: data },
+            userBadgeStatusMap: {
+              ...state.userBadgeStatusMap,
+              [key]: { loading: false, error: null },
+            },
+          }));
+        }
         return data;
       }
-    } catch (err) {
-      console.error(`fetchUserBadges for ${userId} error:`, err);
+      throw new Error("The badge response was unavailable.");
+    } catch {
+      if (userBadgeRequestVersions.get(key) === version) {
+        set((state) => ({
+          userBadgeStatusMap: {
+            ...state.userBadgeStatusMap,
+            [key]: {
+              loading: false,
+              error: "Badges couldn't be loaded. Please try again.",
+            },
+          },
+        }));
+      }
     }
     return null;
   },

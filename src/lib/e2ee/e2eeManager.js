@@ -15,7 +15,6 @@ import {
   getRecoveryKey,
   getRecoveryKeyMetadata,
   setRecoveryKeyAcknowledged,
-  deleteRecoveryKey,
 } from "./e2eeKeyStore.js";
 import {
   encryptPrivateKeyBackup,
@@ -167,6 +166,10 @@ class E2EEManager {
           }
           return this.setStatus(E2EE_STATUS.UNSUPPORTED);
         }
+
+        // Remove cleartext cache written by older releases before initializing
+        // any E2EE flow. New cache entries remain in memory only.
+        clearPlaintextCache(uid);
 
         // 1. Fetch server E2EE status
         let server;
@@ -947,6 +950,38 @@ class E2EEManager {
       recoveryKey,
     );
 
+    // Do not register a stale recovery backup as a new active device key. That
+    // can make linking appear successful while every new device envelope is
+    // encrypted for a different public key than the one this device received.
+    if (this.me?.publicJwk && !publicKeysMatch(privateJwk, this.me.publicJwk)) {
+      throw new Error(
+        "The recovery backup is out of date. Refresh the E2EE backup on this trusted device before linking another device.",
+      );
+    }
+
+    // Device-link payloads are consumed by both web and mobile. Mobile persists
+    // the active key version and historical JWK keys so it can select the
+    // correct key for messages sent before a rotation. Older web payloads only
+    // transferred the backup key, implicitly resetting the linked device to
+    // version 1 and dropping any history represented as exportable JWK data.
+    const keyVersion = Number.isInteger(this.me?.version) && this.me.version > 0
+      ? this.me.version
+      : 1;
+    const keyHistory = (Array.isArray(this.me?.keyHistory) ? this.me.keyHistory : [])
+      .filter((entry) =>
+        Number.isInteger(entry?.version) &&
+        entry.version > 0 &&
+        entry?.privateJwk?.d &&
+        entry?.publicJwk?.x &&
+        entry?.publicJwk?.y,
+      )
+      .map((entry) => ({
+        version: entry.version,
+        privateJwk: entry.privateJwk,
+        publicJwk: entry.publicJwk,
+        createdAt: entry.createdAt || new Date().toISOString(),
+      }));
+
     // 3. Generate ephemeral ECDH P-256 keypair for this session
     const ephemeralPair = await subtle.generateKey(ECDH_ALGO, true, [
       "deriveBits",
@@ -978,7 +1013,7 @@ class E2EEManager {
     // 6. Encrypt private JWK + recovery key payload
     const iv = crypto.getRandomValues(new Uint8Array(12));
     const payloadBytes = new TextEncoder().encode(
-      JSON.stringify({ privateJwk, recoveryKey }),
+      JSON.stringify({ privateJwk, recoveryKey, keyVersion, history: keyHistory }),
     );
     const cipherBuffer = await subtle.encrypt(
       { name: "AES-GCM", iv },
