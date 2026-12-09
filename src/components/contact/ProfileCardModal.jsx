@@ -28,6 +28,7 @@ import {
   X,
   Quote,
   Loader2,
+  Star,
 } from "lucide-react";
 import { useAuthStore } from "../../store/useAuthStore";
 import { useContactStore } from "../../store/useContactStore";
@@ -47,7 +48,7 @@ export const ProfileCardModal = ({ open, onClose, user }) => {
   const [mutualContacts, setMutualContacts] = useState([]);
   const [isActionLoading, setIsActionLoading] = useState(false);
 
-  const { authUser, onlineUsers, blockUser, unblockUser } = useAuthStore();
+  const { authUser, onlineUsers, blockUser, unblockUser, toggleFavorite } = useAuthStore();
   const {
     contacts,
     requests,
@@ -77,6 +78,7 @@ export const ProfileCardModal = ({ open, onClose, user }) => {
   const isBlocked = (authUser?.blockedUsers || []).some(
     (id) => String(id) === String(userId),
   );
+  const isFavorite = (authUser?.favorites || []).some((x) => String(x?._id || x?.id || x) === String(userId));
 
   // Fetch requests & mutual contacts when modal opens
   useEffect(() => {
@@ -339,6 +341,13 @@ export const ProfileCardModal = ({ open, onClose, user }) => {
                 </span>
               )}
             </div>
+
+            {!isMe && relationshipState !== "BLOCKED" && (
+              <button type="button" onClick={() => void toggleFavorite(userId, isFavorite)} className="btn btn-outline btn-sm mt-3 rounded-xl gap-2">
+                <Star className={`size-4 ${isFavorite ? "fill-current text-warning" : ""}`} />
+                {isFavorite ? "Remove from Favorites" : "Add to Favorites"}
+              </button>
+            )}
 
             {/* Relationship Explanatory Notice */}
             {!isMe && (

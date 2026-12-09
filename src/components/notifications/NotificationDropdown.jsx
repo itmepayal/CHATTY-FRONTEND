@@ -1,5 +1,6 @@
 import { useEffect, useLayoutEffect, useState } from "react";
 import { createPortal } from "react-dom";
+import { useNavigate } from "react-router-dom";
 import { motion } from "framer-motion";
 import {
   Bell,
@@ -10,11 +11,11 @@ import {
   UserPlus,
   Shield,
   Info,
+  Sparkles,
   ChevronRight,
 } from "lucide-react";
 import { useNotificationStore } from "../../store/useNotificationStore.js";
-import { useChatStore } from "../../store/useChatStore.js";
-import { useGroupStore } from "../../store/useGroupStore.js";
+import { navigateForNotification } from "../../utils/notificationNavigation.js";
 import { formatDistanceToNow } from "../../utils/timeUtils.js";
 
 const getCategoryIcon = (category) => {
@@ -29,6 +30,10 @@ const getCategoryIcon = (category) => {
       return <UserPlus className="size-3.5 text-accent" />;
     case "security":
       return <Shield className="size-3.5 text-warning" />;
+    case "story":
+      return <Sparkles className="size-3.5 text-purple-400" />;
+    case "community":
+      return <UsersRound className="size-3.5 text-info" />;
     case "system":
     default:
       return <Info className="size-3.5 text-info" />;
@@ -45,8 +50,7 @@ export const NotificationDropdown = ({ onClose, onOpenCenter, anchorRef }) => {
     markAllAsRead,
   } = useNotificationStore();
 
-  const setSelectedUser = useChatStore((s) => s.setSelectedUser);
-  const selectGroup = useGroupStore((s) => s.selectGroup);
+  const navigate = useNavigate();
 
   // Bell button ke hisaab se fixed position
   const [pos, setPos] = useState({ top: 64, right: 16 });
@@ -87,23 +91,7 @@ export const NotificationDropdown = ({ onClose, onOpenCenter, anchorRef }) => {
       markAsRead(notif.id || notif._id);
     }
 
-    const data = notif.data || {};
-
-    // Deep linking navigation
-    if (data.peerId || (notif.sender && notif.category === "message")) {
-      const user = notif.sender || { _id: data.peerId };
-      setSelectedUser(user);
-    } else if (data.groupId) {
-      if (data.messageId) {
-        try {
-          sessionStorage.setItem("chatty:jump-to-message", String(data.messageId));
-        } catch {}
-        useGroupStore.getState().setJumpToMessageId?.(String(data.messageId));
-      }
-      selectGroup({ _id: data.groupId });
-    }
-
-    onClose?.();
+    await navigateForNotification(notif, { navigate, onClose });
   };
 
   const recent = notifications.slice(0, 6);

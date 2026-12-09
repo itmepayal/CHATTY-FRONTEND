@@ -84,6 +84,7 @@ import useVideoRecorder, {
   MAX_VIDEO_SECONDS,
 } from "../../hooks/useVideoRecorder";
 import { whenE2EEReady } from "../../lib/e2ee.js";
+import { useE2EE } from "../../hooks/useE2EE.js";
 import { displayText } from "../../lib/e2eeMessages.js";
 import ChatHeader from "./Common/ChatHeader";
 import MessageSkeleton from "../Skeleton/MessageSkeleton";
@@ -1117,6 +1118,23 @@ const ChatInput = () => {
   const typingEnabled = usePrivacyStore((st) => st.privacy.typingIndicator);
   // Chat prefs are backend-authoritative
   const { enterToSend } = useChatPrefsStore((st) => st.prefs);
+  const e2ee = useE2EE();
+  const isE2EEBlocked =
+    !e2ee.isReady &&
+    (e2ee.isLoading ||
+      e2ee.isRestoreRequired ||
+      e2ee.isStorageError ||
+      e2ee.isUnsupported ||
+      e2ee.isDeviceRevoked ||
+      e2ee.isMismatch ||
+      e2ee.isBackupMissing);
+  const e2eeBlockReason = e2ee.isDeviceRevoked
+    ? "This device was revoked. Re-link or recover your keys to send encrypted messages."
+    : e2ee.isRestoreRequired
+      ? "Restore your encryption key from the banner above before sending."
+      : e2ee.isStorageError || e2ee.isUnsupported
+        ? "Encryption storage is unavailable in this browser window."
+        : "Initializing end-to-end encryption…";
   const isTouch = useIsTouch();
 
   const [text, setText] = useState("");
@@ -1488,6 +1506,8 @@ const ChatInput = () => {
         onStopTyping={stopTyping}
         peerId={selectedUser?.id}
         isGroup={false}
+        disabled={isE2EEBlocked}
+        disabledReason={e2eeBlockReason}
       />
 
       <AnimatePresence>

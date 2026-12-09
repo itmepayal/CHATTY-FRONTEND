@@ -10,7 +10,7 @@ import { useAppearanceStore } from "./useAppearanceStore.js";
 import { useNotificationSettings } from "./useNotificationSettingsStore.js";
 import { initE2EE, clearE2EECache } from "../lib/e2ee.js";
 import { e2eeManager } from "../lib/e2ee/e2eeManager.js";
-import { clearDeviceCache } from "../lib/e2ee/e2eeDevice.js";
+import { clearDeviceCache, getDeviceId } from "../lib/e2ee/e2eeDevice.js";
 import { SOCKET_URL } from "../config/env.config.js";
 import { resolvePostLoginDestination } from "../admin/utils/postLoginRedirect.ts";
 
@@ -36,6 +36,7 @@ export const useAuthStore = create((set, get) => ({
   isChangingPassword: false,
   isFetchingUser: false,
   isDeletingAccount: false,
+  deviceLinkDeniedNotice: null,
   onlineUsers: [],
   hiddenUsers: [],
   presenceMap: {},
@@ -47,6 +48,8 @@ export const useAuthStore = create((set, get) => ({
   twoFactorChallenge: null,
   mfaEnrollmentChallenge: null,
   isVerifyingTwoFactor: false,
+
+  clearDeviceLinkDeniedNotice: () => set({ deviceLinkDeniedNotice: null }),
 
   checkAuth: async () => {
     try {
@@ -165,7 +168,12 @@ export const useAuthStore = create((set, get) => ({
 
       const user = extractUser(res) || res?.data?.data?.user;
       if (!user) throw new Error("Invalid response from server.");
-      set({ authUser: user, twoFactorChallenge: null, mfaEnrollmentChallenge: null });
+      set({
+        authUser: user,
+        twoFactorChallenge: null,
+        mfaEnrollmentChallenge: null,
+        deviceLinkDeniedNotice: null,
+      });
       seedPrefs(user);
       toast.success("Account login successful. Welcome aboard!");
       get().connectSocket();
@@ -209,7 +217,11 @@ export const useAuthStore = create((set, get) => ({
       const resData = res?.data?.data;
       const user = extractUser(res) || resData?.user;
       if (!user) throw new Error("Invalid server response.");
-      set({ authUser: user, twoFactorChallenge: null });
+      set({
+        authUser: user,
+        twoFactorChallenge: null,
+        deviceLinkDeniedNotice: null,
+      });
       seedPrefs(user);
       toast.success("Signed in successfully.");
       get().connectSocket();
@@ -253,6 +265,12 @@ export const useAuthStore = create((set, get) => ({
       set({ authUser: user, mfaEnrollmentChallenge: null });
       seedPrefs(user);
       toast.success("Mandatory admin 2FA enrolled and signed in.");
+      const uid = user?.id || user?._id;
+      if (uid) {
+        initE2EE(uid).catch((e) =>
+          console.error("E2EE init on MFA enroll failed:", e),
+        );
+      }
       get().connectSocket();
       return { destination: resolvePostLoginDestination(resData?.account || user) };
     } catch (error) {
@@ -271,18 +289,30 @@ export const useAuthStore = create((set, get) => ({
 
   logout: async () => {
     try {
+      await import("../services/pushSubscriptionManager.js")
+        .then(({ unregisterWebPushSubscription }) => unregisterWebPushSubscription())
+        .catch(() => {});
       await axiosInstance.post("/auth/logout", {}, { withCredentials: true });
     } catch (error) {
       console.error("Logout network error:", error);
     } finally {
       get().disconnectSocket();
       clearE2EECache();
+      import("../lib/e2ee/mlsCoordinator.js")
+        .then(({ webMlsCoordinator }) => webMlsCoordinator.clearSession())
+        .catch(() => {});
       useChatPrefsStore.getState().reset?.();
       useAppearanceStore.getState().reset?.();
       useNotificationSettings.getState().resetSettings?.();
       useAppLockStore.getState().reset?.();
       useChatLockStore.getState().reset?.();
       usePrivacyStore.getState().resetPrivacy?.();
+      import("./useChatStore.js")
+        .then(({ useChatStore }) => useChatStore.getState().resetOnLogout?.())
+        .catch(() => {});
+      import("./useGroupStore.js")
+        .then(({ useGroupStore }) => useGroupStore.getState().resetOnLogout?.())
+        .catch(() => {});
       console.log("[E2EE] logout: encryption cache cleared");
       set({ authUser: null, presenceMap: {} });
       toast.success("You have been logged out successfully.");
@@ -502,10 +532,12 @@ export const useAuthStore = create((set, get) => ({
             : updated,
         }));
       }
+      return true;
     } catch (error) {
       toast.error(
         error?.response?.data?.message || "Failed to update favorites.",
       );
+      return false;
     }
   },
 
@@ -560,7 +592,10 @@ export const useAuthStore = create((set, get) => ({
       withCredentials: true,
       transports: ["websocket", "polling"],
       auth: (cb) => {
-        cb({ token: get().authUser?.token?.accessToken });
+        cb({
+          token: get().authUser?.token?.accessToken,
+          deviceId: getDeviceId(),
+        });
       },
       reconnectionAttempts: 10,
       reconnectionDelay: 2000,
@@ -572,6 +607,12 @@ export const useAuthStore = create((set, get) => ({
       console.log("socket connected:", socket.id);
       set({ isSocketConnected: true, isSocketConnecting: false });
       serverDisconnectRetries = 0;
+      const devId = getDeviceId();
+      if (devId) {
+        socket.emit("device:identify", { deviceId: devId });
+      }
+      window.dispatchEvent(new CustomEvent("chatty:socket-connected"));
+      void e2eeManager.refreshPendingApprovalRequests();
       import("./useChatStore.js")
         .then(({ useChatStore }) => {
           useChatStore.getState().subscribeToMessage();
@@ -912,6 +953,63 @@ export const useAuthStore = create((set, get) => ({
       );
     });
 
+    socket.on("device:link_requested", (data) => {
+      e2eeManager.enqueuePendingApprovalRequest(data);
+      window.dispatchEvent(
+        new CustomEvent("chatty:device-link-v2-requested", { detail: data }),
+      );
+    });
+
+    socket.on("device:link_approved", (data) => {
+      if (data?.requestId) {
+        void e2eeManager
+          .consumeNewDeviceApproval(data.requestId, data.encryptedPayload)
+          .catch(() => {});
+      }
+      window.dispatchEvent(
+        new CustomEvent("chatty:device-link-v2-approved", { detail: data }),
+      );
+    });
+
+    socket.on("device:link_denied", (data) => {
+      const deniedMsg =
+        data?.message || "Request was denied from your other device.";
+      void e2eeManager.handleNewDeviceLinkDenied(deniedMsg);
+      set({ deviceLinkDeniedNotice: deniedMsg });
+      window.dispatchEvent(
+        new CustomEvent("chatty:device-link-v2-denied", { detail: data }),
+      );
+      get().disconnectSocket();
+      set({ authUser: null });
+      clearE2EECache();
+    });
+
+    socket.on("device:link_expired", (data) => {
+      void e2eeManager.handleNewDeviceLinkExpired();
+      window.dispatchEvent(
+        new CustomEvent("chatty:device-link-v2-expired", { detail: data }),
+      );
+    });
+
+    socket.on("device:link_request_resolved", (data) => {
+      if (data?.requestId) {
+        e2eeManager.removePendingApprovalRequest(data.requestId);
+      }
+      window.dispatchEvent(
+        new CustomEvent("chatty:device-link-v2-resolved", { detail: data }),
+      );
+    });
+
+    socket.on("device:revoked", (data) => {
+      if (data?.deviceId) {
+        e2eeManager.handleDeviceRevocation(data.deviceId);
+      }
+      window.dispatchEvent(
+        new CustomEvent("chatty:device-revoked", { detail: data }),
+      );
+      window.dispatchEvent(new CustomEvent("chatty:sessions-changed"));
+    });
+
     socket.on("e2ee:backup:updated", (data) => {
       console.log("[e2ee] backup updated:", data);
       window.dispatchEvent(
@@ -926,6 +1024,27 @@ export const useAuthStore = create((set, get) => ({
         new CustomEvent("chatty:e2ee-reset", { detail: data }),
       );
     });
+
+    socket.on("e2ee:device:changed", (data) => {
+      import("../lib/e2ee/mlsCoordinator.js")
+        .then(({ webMlsCoordinator }) => webMlsCoordinator.handleDeviceChangedEvent(data))
+        .catch(() => clearDeviceCache());
+    });
+
+    for (const mlsEvent of [
+      "e2ee:mls:proposal",
+      "e2ee:mls:commit",
+      "e2ee:mls:welcome",
+      "e2ee:mls:message",
+    ]) {
+      socket.on(mlsEvent, (data) => {
+        import("../lib/e2ee/mlsCoordinator.js")
+          .then(({ webMlsCoordinator }) =>
+            webMlsCoordinator.handleMlsSocketEvent(mlsEvent, data),
+          )
+          .catch(() => {});
+      });
+    }
 
     socket.on("disconnect", async (reason) => {
       console.log("[socket] disconnected:", reason);

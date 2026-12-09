@@ -17,14 +17,18 @@ export const useNotificationStore = create((set, get) => ({
     call: 0,
     contact: 0,
     story: 0,
+    community: 0,
     security: 0,
     system: 0,
   },
   loading: false,
+  loadingMore: false,
   error: null,
   page: 1,
   limit: 20,
+  total: 0,
   totalPages: 1,
+  hasMore: false,
   categoryFilter: "all",
   activeTab: "all", // "all" | "unread"
   searchQuery: "",
@@ -70,24 +74,113 @@ export const useNotificationStore = create((set, get) => ({
       const res = await axiosInstance.get("/notifications", { params });
       const data = res?.data?.data || res?.data || {};
 
-      set({
-        notifications: data.items || [],
-        total: data.total || 0,
-        page: data.page || p,
-        totalPages: data.totalPages || 1,
-        unreadCount: data.unreadCount ?? get().unreadCount,
-        categoryCounts: {
-          ...get().categoryCounts,
-          ...(data.categoryCounts || {}),
-        },
-        loading: false,
+      const items = data.items || [];
+      const curPage = data.page || p;
+      const totPages = data.totalPages || 1;
+      const append = Boolean(overrides.append) && curPage > 1;
+      set((state) => {
+        const merged = append
+          ? [
+              ...state.notifications,
+              ...items.filter(
+                (i) =>
+                  !state.notifications.some(
+                    (e) => String(e.id || e._id) === String(i.id || i._id),
+                  ),
+              ),
+            ]
+          : items;
+        return {
+          notifications: merged,
+          total: data.total ?? merged.length,
+          page: curPage,
+          totalPages: totPages,
+          hasMore: curPage < totPages,
+          unreadCount: data.unreadCount ?? state.unreadCount,
+          categoryCounts: {
+            ...state.categoryCounts,
+            ...(data.categoryCounts || {}),
+          },
+          loading: false,
+          loadingMore: false,
+        };
       });
     } catch (err) {
       console.warn("[notificationStore] fetch error:", err?.message);
       set({
         loading: false,
+        loadingMore: false,
         error: err?.message || "Failed to fetch notifications",
       });
+    }
+  },
+
+  loadMoreNotifications: async () => {
+    const { loading, loadingMore, page, totalPages } = get();
+    if (loading || loadingMore || page >= totalPages) return;
+    set({ loadingMore: true });
+    await get().fetchNotifications({ page: page + 1, append: true });
+  },
+
+  markNotificationOpened: async (notificationId) => {
+    if (!notificationId) return;
+    get().markAsRead(notificationId);
+    try {
+      await axiosInstance.post(`/notifications/${notificationId}/opened`);
+    } catch {
+      void 0;
+    }
+  },
+
+  bulkMarkAsRead: async (ids = []) => {
+    const clean = Array.isArray(ids) ? ids.filter(Boolean) : [];
+    if (clean.length === 0) return;
+    set((state) => ({
+      notifications: state.notifications.map((n) =>
+        clean.includes(String(n.id || n._id)) ? { ...n, isRead: true } : n,
+      ),
+    }));
+    try {
+      const res = await axiosInstance.patch("/notifications/mark-read-batch", { ids: clean });
+      const d = res?.data?.data;
+      if (d) {
+        set((state) => ({
+          unreadCount: typeof d.unreadCount === "number" ? d.unreadCount : state.unreadCount,
+          categoryCounts: d.categoryCounts
+            ? { ...state.categoryCounts, ...d.categoryCounts }
+            : state.categoryCounts,
+        }));
+      }
+      toast.success("Selected notifications marked as read");
+    } catch {
+      toast.error("Failed to update selected notifications");
+    }
+  },
+
+  bulkDeleteNotifications: async (ids = []) => {
+    const clean = Array.isArray(ids) ? ids.filter(Boolean) : [];
+    if (clean.length === 0) return;
+    set((state) => ({
+      notifications: state.notifications.filter(
+        (n) => !clean.includes(String(n.id || n._id)),
+      ),
+    }));
+    try {
+      const res = await axiosInstance.delete("/notifications/bulk-delete", {
+        data: { ids: clean },
+      });
+      const d = res?.data?.data;
+      if (d) {
+        set((state) => ({
+          unreadCount: typeof d.unreadCount === "number" ? d.unreadCount : state.unreadCount,
+          categoryCounts: d.categoryCounts
+            ? { ...state.categoryCounts, ...d.categoryCounts }
+            : state.categoryCounts,
+        }));
+      }
+      toast.success("Selected notifications deleted");
+    } catch {
+      toast.error("Failed to delete selected notifications");
     }
   },
 

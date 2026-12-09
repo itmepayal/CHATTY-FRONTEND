@@ -17,25 +17,24 @@ import {
   Monitor,
   MoreVertical,
   Trash2,
-  QrCode,
   ChevronDown,
   Check,
   Copy,
   Info,
   Clock,
   Loader2,
+  Pencil,
   X,
 } from "lucide-react";
 import { useE2EE } from "../../hooks/useE2EE.js";
 import { E2EE_STATUS } from "../../lib/e2ee/e2ee.constants.js";
-import { E2EESetupModal } from "./E2EESetupModal.jsx";
 import { E2EERestoreModal } from "./E2EERestoreModal.jsx";
 import { E2EEChangePassphraseModal } from "./E2EEChangePassphraseModal.jsx";
 import { E2EEResetModal } from "./E2EEResetModal.jsx";
-import { E2EEDeviceLinkModal } from "./E2EEDeviceLinkModal.jsx";
 import { E2EERecoveryKeyModal } from "./E2EERecoveryKeyModal.jsx";
 import {
   getRegisteredDevicesApi,
+  renameDeviceApi,
   revokeDeviceApi,
 } from "../../lib/e2ee/e2ee.api.js";
 import {
@@ -194,7 +193,6 @@ function formatLastActive(dev, isCurrent) {
 
 export function E2EESettingsSection() {
   const {
-    status,
     isReady,
     pendingRecoveryOnboarding,
     isRestoreRequired,
@@ -207,16 +205,16 @@ export function E2EESettingsSection() {
   } = useE2EE();
 
   // Modals state
-  const [setupModalOpen, setSetupModalOpen] = useState(false);
   const [restoreModalOpen, setRestoreModalOpen] = useState(false);
   const [changePassModalOpen, setChangePassModalOpen] = useState(false);
   const [resetModalOpen, setResetModalOpen] = useState(false);
-  const [linkModalOpen, setLinkModalOpen] = useState(false);
-  const [linkModalMode, setLinkModalMode] = useState("link");
   const [recoveryModalOpen, setRecoveryModalOpen] = useState(false);
 
-  // Device inspection & revocation dialogs
+  // Device inspection, rename & revocation dialogs
   const [detailsModalDevice, setDetailsModalDevice] = useState(null);
+  const [renameModalDevice, setRenameModalDevice] = useState(null);
+  const [renameInputValue, setRenameInputValue] = useState("");
+  const [renaming, setRenaming] = useState(false);
   const [revokeConfirmDevice, setRevokeConfirmDevice] = useState(null);
   const [revoking, setRevoking] = useState(false);
   const [copiedSafetyNumber, setCopiedSafetyNumber] = useState(false);
@@ -234,7 +232,6 @@ export function E2EESettingsSection() {
   const [loadingDevices, setLoadingDevices] = useState(false);
   const [deviceFingerprints, setDeviceFingerprints] = useState({});
   const [lastSyncTime, setLastSyncTime] = useState(null);
-  const [incomingLinkRequest, setIncomingLinkRequest] = useState(null);
   const currentDeviceId = getDeviceId();
 
   // Load connected devices from server
@@ -273,9 +270,6 @@ export function E2EESettingsSection() {
       refresh();
       loadDevices();
     };
-    const handleLinkRequested = (e) => {
-      setIncomingLinkRequest(e.detail);
-    };
 
     window.addEventListener("chatty:device-revoked", handleDeviceEvent);
     window.addEventListener("chatty:device-rotated", handleDeviceEvent);
@@ -283,7 +277,6 @@ export function E2EESettingsSection() {
     window.addEventListener("chatty:device-link-completed", handleDeviceEvent);
     window.addEventListener("chatty:e2ee-backup-updated", handleBackupEvent);
     window.addEventListener("chatty:e2ee-reset", handleResetEvent);
-    window.addEventListener("chatty:device-link-requested", handleLinkRequested);
 
     return () => {
       window.removeEventListener("chatty:device-revoked", handleDeviceEvent);
@@ -292,7 +285,6 @@ export function E2EESettingsSection() {
       window.removeEventListener("chatty:device-link-completed", handleDeviceEvent);
       window.removeEventListener("chatty:e2ee-backup-updated", handleBackupEvent);
       window.removeEventListener("chatty:e2ee-reset", handleResetEvent);
-      window.removeEventListener("chatty:device-link-requested", handleLinkRequested);
     };
   }, [loadDevices, refresh]);
 
@@ -348,6 +340,36 @@ export function E2EESettingsSection() {
       window.removeEventListener("keydown", handleKeyDown);
     };
   }, [detailsModalDevice, revokeConfirmDevice, openMenuDeviceId, revoking]);
+
+  // Confirm rename of device
+  const handleConfirmRename = async (e) => {
+    e?.preventDefault?.();
+    const cleanName = renameInputValue.trim();
+    if (!renameModalDevice || !cleanName || renaming) return;
+    setRenaming(true);
+    try {
+      const updated = await renameDeviceApi(renameModalDevice.deviceId, cleanName);
+      clearDeviceCache();
+      const nextName = updated?.deviceName || cleanName;
+      setDevices((prev) =>
+        prev.map((d) =>
+          d.deviceId === renameModalDevice.deviceId
+            ? { ...d, deviceName: nextName }
+            : d,
+        ),
+      );
+      if (detailsModalDevice?.deviceId === renameModalDevice.deviceId) {
+        setDetailsModalDevice((prev) => (prev ? { ...prev, deviceName: nextName } : prev));
+      }
+      customToast.success(`Device renamed to "${nextName}".`);
+      setRenameModalDevice(null);
+      setRenameInputValue("");
+    } catch {
+      customToast.error("Failed to rename device.");
+    } finally {
+      setRenaming(false);
+    }
+  };
 
   // Confirm removal of device
   const handleConfirmRevoke = async () => {
@@ -483,29 +505,19 @@ export function E2EESettingsSection() {
               <KeyRound className="size-5 shrink-0 mt-0.5" />
               <div>
                 <span className="font-semibold block text-base-content">
-                  New device detected
+                  Approval needed on this browser
                 </span>
                 <span className="text-base-content/75 text-xs">
-                  Link with an existing verified device or enter your recovery
-                  key to restore access to your messages.
+                  Approve this browser from another active device, or use your saved backup phrase.
                 </span>
               </div>
             </div>
             <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
               <button
-                onClick={() => {
-                  setLinkModalMode("link");
-                  setLinkModalOpen(true);
-                }}
-                className="btn btn-warning btn-sm font-semibold rounded-xl flex-1 sm:flex-none cursor-pointer"
-              >
-                Link Device
-              </button>
-              <button
                 onClick={() => setRestoreModalOpen(true)}
                 className="btn btn-outline btn-sm font-semibold rounded-xl flex-1 sm:flex-none cursor-pointer"
               >
-                Enter Recovery Key
+                Use Backup Phrase
               </button>
             </div>
           </div>
@@ -527,46 +539,11 @@ export function E2EESettingsSection() {
               </div>
             </div>
             <button
-              onClick={() => setSetupModalOpen(true)}
+              onClick={() => refresh?.()}
               className="btn btn-primary btn-sm font-semibold rounded-xl w-full sm:w-auto shrink-0 cursor-pointer"
             >
-              Turn On Encryption
+              Initialize Encryption
             </button>
-          </div>
-        )}
-
-        {/* Action Alert Banner for Incoming Device Link Request */}
-        {incomingLinkRequest && (
-          <div className="mt-4 rounded-xl sm:rounded-2xl border border-primary/40 bg-primary/10 p-4 text-xs sm:text-sm text-primary flex flex-col sm:flex-row items-start sm:items-center justify-between gap-3.5 animate-in fade-in">
-            <div className="flex items-start gap-2.5 min-w-0">
-              <Smartphone className="size-5 shrink-0 mt-0.5 text-primary" />
-              <div>
-                <span className="font-semibold block text-base-content">
-                  New Device Requesting Authorization
-                </span>
-                <span className="text-base-content/75 text-xs">
-                  A device named <strong>{incomingLinkRequest.newDeviceName || "New Device"}</strong> is asking to connect with code <strong>{incomingLinkRequest.linkingPin}</strong>.
-                </span>
-              </div>
-            </div>
-            <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
-              <button
-                onClick={() => {
-                  setLinkModalMode("approve");
-                  setLinkModalOpen(true);
-                  setIncomingLinkRequest(null);
-                }}
-                className="btn btn-primary btn-sm font-semibold rounded-xl flex-1 sm:flex-none cursor-pointer"
-              >
-                Authorize Device
-              </button>
-              <button
-                onClick={() => setIncomingLinkRequest(null)}
-                className="btn btn-ghost btn-sm rounded-xl cursor-pointer"
-              >
-                Dismiss
-              </button>
-            </div>
           </div>
         )}
 
@@ -577,28 +554,19 @@ export function E2EESettingsSection() {
               <ShieldAlert className="size-5 shrink-0 mt-0.5 text-error" />
               <div>
                 <span className="font-semibold block text-base-content">
-                  Encryption Key Mismatch
+                  Device Verification Needed
                 </span>
                 <span className="text-base-content/75 text-xs">
-                  This device's local encryption key differs from the verified identity registered on your account. Re-link this device or restore using your recovery key.
+                  This device needs to be verified again before accessing encrypted chats.
                 </span>
               </div>
             </div>
             <div className="flex items-center gap-2 w-full sm:w-auto shrink-0">
               <button
-                onClick={() => {
-                  setLinkModalMode("link");
-                  setLinkModalOpen(true);
-                }}
-                className="btn btn-error btn-sm font-semibold rounded-xl flex-1 sm:flex-none cursor-pointer text-white"
-              >
-                Link Device
-              </button>
-              <button
                 onClick={() => setRestoreModalOpen(true)}
                 className="btn btn-outline btn-sm font-semibold rounded-xl flex-1 sm:flex-none cursor-pointer"
               >
-                Enter Recovery Key
+                Use Backup Phrase
               </button>
             </div>
           </div>
@@ -640,20 +608,9 @@ export function E2EESettingsSection() {
                 Your Connected Devices
               </h3>
               <p className="text-xs sm:text-sm text-base-content/65 mt-0.5">
-                Manage the devices that can securely access your messages.
+                Manage the devices that can securely access your messages. New logins approve automatically from any trusted device.
               </p>
             </div>
-
-            <button
-              onClick={() => {
-                setLinkModalMode("link");
-                setLinkModalOpen(true);
-              }}
-              className="btn btn-primary btn-sm rounded-xl gap-2 text-xs font-semibold self-start sm:self-auto cursor-pointer shadow-sm hover:shadow"
-            >
-              <QrCode className="size-3.5" />
-              Link a New Device
-            </button>
           </div>
 
           <div className="mt-4 space-y-3">
@@ -800,6 +757,18 @@ export function E2EESettingsSection() {
                               View Device Details
                             </button>
 
+                            <button
+                              onClick={() => {
+                                setOpenMenuDeviceId(null);
+                                setRenameModalDevice(dev);
+                                setRenameInputValue(dev.deviceName || "");
+                              }}
+                              className="flex w-full items-center gap-2 rounded-lg px-2.5 py-2 text-xs font-medium text-base-content hover:bg-base-200 transition-colors cursor-pointer text-left"
+                            >
+                              <Pencil className="size-3.5 text-base-content/60" />
+                              Rename Device
+                            </button>
+
                             {!isCurrent ? (
                               <button
                                 onClick={() => {
@@ -905,11 +874,11 @@ export function E2EESettingsSection() {
 
             {isNotConfigured && (
               <button
-                onClick={() => setSetupModalOpen(true)}
+                onClick={() => refresh?.()}
                 className="btn btn-primary btn-sm min-h-[42px] sm:min-h-[36px] rounded-xl gap-2 text-xs font-semibold w-full sm:w-auto cursor-pointer"
               >
                 <Lock className="size-3.5" />
-                Set Up Recovery Backup
+                Retry Automatic Setup
               </button>
             )}
           </div>
@@ -1264,6 +1233,72 @@ export function E2EESettingsSection() {
       )}
 
       {/* ─────────────────────────────────────────────────────────────
+          MODAL: RENAME DEVICE
+      ───────────────────────────────────────────────────────────── */}
+      {renameModalDevice && (
+        <div className="fixed inset-0 z-50 flex items-end sm:items-center justify-center bg-black/60 p-0 sm:p-4 backdrop-blur-xs animate-in fade-in duration-200">
+          <form
+            onSubmit={handleConfirmRename}
+            className="w-full max-w-md rounded-t-3xl sm:rounded-3xl border border-base-content/15 bg-base-100 shadow-2xl overflow-hidden"
+            role="dialog"
+            aria-modal="true"
+            aria-labelledby="rename-device-title"
+          >
+            <div className="flex items-center justify-between border-b border-base-content/10 px-5 py-4">
+              <div className="flex items-center gap-2.5">
+                <Pencil className="size-4 text-primary" />
+                <h3 id="rename-device-title" className="text-base font-bold text-base-content">
+                  Rename Device
+                </h3>
+              </div>
+              <button
+                type="button"
+                onClick={() => setRenameModalDevice(null)}
+                disabled={renaming}
+                className="rounded-lg p-1.5 text-base-content/50 hover:bg-base-200 hover:text-base-content cursor-pointer"
+                aria-label="Close"
+              >
+                <X className="size-4" />
+              </button>
+            </div>
+            <div className="p-5 space-y-3">
+              <label className="block text-xs font-medium text-base-content/75">
+                Device Display Name
+              </label>
+              <input
+                type="text"
+                maxLength={100}
+                value={renameInputValue}
+                onChange={(e) => setRenameInputValue(e.target.value)}
+                placeholder="e.g. Work Chrome on Linux"
+                className="input input-bordered w-full text-sm"
+                autoFocus
+                disabled={renaming}
+              />
+            </div>
+            <div className="flex items-center justify-end gap-2 px-5 py-3.5 border-t border-base-content/10">
+              <button
+                type="button"
+                onClick={() => setRenameModalDevice(null)}
+                disabled={renaming}
+                className="btn btn-ghost btn-sm rounded-xl text-xs"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={renaming || !renameInputValue.trim()}
+                className="btn btn-primary btn-sm rounded-xl text-xs gap-1.5"
+              >
+                {renaming ? <Loader2 className="size-3.5 animate-spin" /> : null}
+                Save Name
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
+
+      {/* ─────────────────────────────────────────────────────────────
           MODAL: REMOVE DEVICE CONFIRMATION DIALOG
       ───────────────────────────────────────────────────────────── */}
       {revokeConfirmDevice && (
@@ -1341,10 +1376,6 @@ export function E2EESettingsSection() {
       {/* ─────────────────────────────────────────────────────────────
           EXISTING MODALS (REUSED & INTEGRATED)
       ───────────────────────────────────────────────────────────── */}
-      <E2EESetupModal
-        isOpen={setupModalOpen}
-        onClose={() => setSetupModalOpen(false)}
-      />
       <E2EERestoreModal
         isOpen={restoreModalOpen}
         onClose={() => setRestoreModalOpen(false)}
@@ -1353,12 +1384,6 @@ export function E2EESettingsSection() {
       <E2EEChangePassphraseModal
         isOpen={changePassModalOpen}
         onClose={() => setChangePassModalOpen(false)}
-      />
-      <E2EEDeviceLinkModal
-        isOpen={linkModalOpen}
-        onClose={() => setLinkModalOpen(false)}
-        initialMode={linkModalMode}
-        onOpenRestore={() => setRestoreModalOpen(true)}
       />
       <E2EEResetModal
         isOpen={resetModalOpen}

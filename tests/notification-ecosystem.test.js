@@ -14,12 +14,17 @@ class MockNotification {
 MockNotification.instances = [];
 
 let vibrateCalls = [];
-globalThis.navigator = {
+const mockNavigator = {
   vibrate: (pattern) => {
     vibrateCalls.push(pattern);
     return true;
   },
 };
+Object.defineProperty(globalThis, "navigator", {
+  configurable: true,
+  writable: true,
+  value: mockNavigator,
+});
 
 globalThis.document = {
   head: { appendChild: () => ({}) },

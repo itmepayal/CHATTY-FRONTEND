@@ -1,5 +1,8 @@
 import test from "node:test";
 import assert from "node:assert/strict";
+import fs from "node:fs";
+import path from "node:path";
+import { fileURLToPath } from "node:url";
 
 import {
   generateRecoveryKey,
@@ -181,4 +184,247 @@ HOW TO USE THIS KEY:
     assert.ok(content.includes(userName), "Must mention user name");
     assert.ok(content.includes(deviceName), "Must mention device");
   });
+
+  await t.test(
+    "6. Web e2eeManager auto-provisions on init without deadlock or manual setup prompt, reuses on re-login, and retries cleanly on error",
+    async () => {
+      const origLocal = globalThis.localStorage;
+      const origSession = globalThis.sessionStorage;
+      const origIndexedDb = globalThis.indexedDB;
+      const origWindow = globalThis.window;
+
+      const makeMemStorage = () => {
+        const m = new Map();
+        return {
+          getItem: (k) => (m.has(k) ? m.get(k) : null),
+          setItem: (k, v) => m.set(String(k), String(v)),
+          removeItem: (k) => m.delete(String(k)),
+          clear: () => m.clear(),
+        };
+      };
+      const makeMemIdb = () => {
+        const dbs = new Map();
+        const mkReq = (fn) => {
+          const r = { result: null, error: null, onsuccess: null, onerror: null, onupgradeneeded: null };
+          queueMicrotask(() => fn(r));
+          return r;
+        };
+        return {
+          open(name, version = 1) {
+            const req = mkReq((r) => {
+              let db = dbs.get(name);
+              const isNew = !db;
+              if (!db) {
+                const stores = new Map();
+                db = {
+                  version,
+                  close: () => {},
+                  objectStoreNames: { contains: (s) => stores.has(s) },
+                  createObjectStore: (s) => {
+                    if (!stores.has(s)) stores.set(s, new Map());
+                    return {};
+                  },
+                  transaction(storeNames) {
+                    const names = Array.isArray(storeNames) ? storeNames : [storeNames];
+                    const tx = {
+                      oncomplete: null,
+                      onerror: null,
+                      onabort: null,
+                      objectStore(s) {
+                        if (!names.includes(s) && !stores.has(s)) {
+                          stores.set(s, new Map());
+                        }
+                        const map = stores.get(s) || new Map();
+                        stores.set(s, map);
+                        return {
+                          get: (k) =>
+                            mkReq((gr) => {
+                              gr.result = map.get(k);
+                              gr.onsuccess?.({ target: gr });
+                              queueMicrotask(() => tx.oncomplete?.({ target: tx }));
+                            }),
+                          put: (val, key) =>
+                            mkReq((pr) => {
+                              const sk = key !== undefined ? key : val?.userId || val?.id;
+                              map.set(sk, val);
+                              pr.result = sk;
+                              pr.onsuccess?.({ target: pr });
+                              queueMicrotask(() => tx.oncomplete?.({ target: tx }));
+                            }),
+                          delete: (k) =>
+                            mkReq((dr) => {
+                              map.delete(k);
+                              dr.result = undefined;
+                              dr.onsuccess?.({ target: dr });
+                              queueMicrotask(() => tx.oncomplete?.({ target: tx }));
+                            }),
+                        };
+                      },
+                    };
+                    return tx;
+                  },
+                };
+                dbs.set(name, db);
+              }
+              r.result = db;
+              if (isNew) r.onupgradeneeded?.({ target: r });
+              r.onsuccess?.({ target: r });
+            });
+            return req;
+          },
+        };
+      };
+
+      const memIdb = makeMemIdb();
+      globalThis.localStorage = makeMemStorage();
+      globalThis.sessionStorage = makeMemStorage();
+      globalThis.indexedDB = memIdb;
+      globalThis.window = {
+        indexedDB: memIdb,
+        location: { origin: "https://chatty.local", pathname: "/chat" },
+        addEventListener: () => {},
+        removeEventListener: () => {},
+        dispatchEvent: () => {},
+      };
+
+      const { axiosInstance } = await import("../src/lib/axios.js");
+      const { e2eeManager } = await import("../src/lib/e2ee/e2eeManager.js");
+      const { E2EE_STATUS } = await import("../src/lib/e2ee/e2ee.constants.js");
+
+      const prevAdapter = axiosInstance.defaults.adapter;
+      const serverUsers = new Map();
+      const serverDevices = new Map();
+      let activeUser = "web-new-user-1";
+      let failKeysPost = false;
+      let keysPostCount = 0;
+
+      axiosInstance.defaults.adapter = async (config) => {
+        const reqUrl = String(config.url || "");
+        const method = String(config.method || "get").toUpperCase();
+        const body = config.data ? JSON.parse(config.data) : {};
+        const ok = (data, status = 200) => ({ data, status, statusText: "OK", headers: {}, config });
+        const fail = (status, message) => {
+          const err = new Error(message);
+          err.response = { status, data: { success: false, message } };
+          return Promise.reject(err);
+        };
+
+        if (method === "GET" && reqUrl === "/e2ee/status") {
+          const u = serverUsers.get(activeUser) || {};
+          return ok({
+            success: true,
+            data: {
+              hasPublicKey: Boolean(u.publicKey),
+              hasKey: Boolean(u.publicKey),
+              hasBackup: Boolean(u.encryptedPrivateKey),
+              backupVersion: u.backupVersion || null,
+            },
+          });
+        }
+        if (method === "POST" && reqUrl === "/e2ee/keys") {
+          keysPostCount += 1;
+          if (failKeysPost) return fail(500, "Temporary server error");
+          serverUsers.set(activeUser, {
+            publicKey: body.publicKey,
+            encryptedPrivateKey: body.encryptedPrivateKey,
+            backupVersion: body.backupVersion || 1,
+          });
+          return ok({ success: true, data: serverUsers.get(activeUser) }, 201);
+        }
+        if (method === "GET" && reqUrl.startsWith("/messages/e2ee/public-key/")) {
+          const target = reqUrl.split("/").pop();
+          const u = serverUsers.get(target);
+          if (!u?.publicKey) return fail(404, "Not found");
+          return ok({ success: true, data: { userId: target, publicKey: u.publicKey } });
+        }
+        if (method === "GET" && reqUrl === "/e2ee/devices") {
+          return ok({ success: true, data: { devices: serverDevices.get(activeUser) || [] } });
+        }
+        if (method === "POST" && reqUrl === "/e2ee/devices") {
+          const list = serverDevices.get(activeUser) || [];
+          list.push({
+            deviceId: body.deviceId,
+            publicKey: body.publicKey,
+            deviceName: body.deviceName,
+            keyVersion: 1,
+            isRevoked: false,
+          });
+          serverDevices.set(activeUser, list);
+          return ok({ success: true, data: list[list.length - 1] }, 201);
+        }
+        return fail(404, `Unhandled ${method} ${reqUrl}`);
+      };
+
+      try {
+        // A. Transient error during auto-setup settles cleanly in ERROR (no self-await deadlock, no manual NOT_CONFIGURED)
+        failKeysPost = true;
+        e2eeManager.clear();
+        const errStatus = await Promise.race([
+          e2eeManager.init("web-new-user-1"),
+          new Promise((_, rej) => setTimeout(() => rej(new Error("Web init deadlocked on autoSetup failure")), 5000)),
+        ]);
+        assert.equal(errStatus, E2EE_STATUS.ERROR);
+        assert.equal(e2eeManager.me, null);
+
+        // B. Recovery / retry succeeds automatically -> READY with valid non-extractable private key
+        failKeysPost = false;
+        keysPostCount = 0;
+        const readyStatus = await e2eeManager.init("web-new-user-1");
+        assert.equal(readyStatus, E2EE_STATUS.READY);
+        assert.equal(keysPostCount, 1);
+        assert.equal(e2eeManager.me?.privateKey?.extractable, false);
+        const firstPubX = e2eeManager.me?.publicJwk?.x;
+
+        // C. Re-login on existing browser reuses persisted key without regenerating
+        e2eeManager.clear();
+        const reloginStatus = await e2eeManager.init("web-new-user-1");
+        assert.equal(reloginStatus, E2EE_STATUS.READY);
+        assert.equal(e2eeManager.me?.publicJwk?.x, firstPubX);
+        assert.equal(keysPostCount, 1);
+
+        // D. New device with existing server account key enters RESTORE_REQUIRED without overwriting server key
+        serverUsers.set("web-existing-user", {
+          publicKey: { kty: "EC", crv: "P-256", x: "existing-x", y: "existing-y" },
+          encryptedPrivateKey: "{}",
+          backupVersion: 1,
+        });
+        activeUser = "web-existing-user";
+        e2eeManager.clear();
+        const restoreStatus = await e2eeManager.init("web-existing-user");
+        assert.equal(restoreStatus, E2EE_STATUS.RESTORE_REQUIRED);
+        assert.equal(keysPostCount, 1, "Must never overwrite existing account public key");
+
+        // E. UI banner & settings section contain no manual E2EESetupModal / Activate onboarding prompts
+        const __dirname = path.dirname(fileURLToPath(import.meta.url));
+        const bannerSrc = fs.readFileSync(
+          path.join(__dirname, "../src/components/e2ee/E2EEStatusBanner.jsx"),
+          "utf8",
+        );
+        const settingsSrc = fs.readFileSync(
+          path.join(__dirname, "../src/components/e2ee/E2EESettingsSection.jsx"),
+          "utf8",
+        );
+        assert.equal(/E2EESetupModal|Save Key|Activate/.test(bannerSrc), false);
+        assert.equal(/E2EESetupModal|Turn On Encryption|Set Up Recovery Backup/.test(settingsSrc), false);
+
+        // F. useChatStore.sendThreadReply fails closed on !e2eeReady() / encryptFor failure
+        const chatStoreSrc = fs.readFileSync(
+          path.join(__dirname, "../src/store/useChatStore.js"),
+          "utf8",
+        );
+        const threadIdx = chatStoreSrc.indexOf("sendThreadReply: async");
+        const threadSlice = chatStoreSrc.slice(threadIdx, threadIdx + 3200);
+        assert.equal(threadSlice.includes('throw new Error("e2ee-not-ready")'), true);
+        assert.equal(threadSlice.includes("throw encErr;"), true);
+        assert.equal(threadSlice.includes("if (isChatEncrypted) {\n            toast.error"), false);
+      } finally {
+        e2eeManager.clear();
+        axiosInstance.defaults.adapter = prevAdapter;
+        globalThis.localStorage = origLocal;
+        globalThis.sessionStorage = origSession;
+        globalThis.indexedDB = origIndexedDb;
+        globalThis.window = origWindow;
+      }
+    },
+  );
 });

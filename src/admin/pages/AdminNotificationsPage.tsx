@@ -432,16 +432,25 @@ export const AdminNotificationsPage: React.FC = () => {
           }}
         />
         <AdminStatCard
-          title="Web Push Delivery"
+          title="Push Provider Accepted"
           value={summary.pushDeliveryCount ?? null}
-          unavailableReason="Push receipts are not tracked by backend"
+          subtitle={
+            summary.pushDeliveryCount !== null
+              ? `${summary.openRatePercent ?? 0}% open rate`
+              : undefined
+          }
+          unavailableReason="No push deliveries queued yet"
           icon={<Info className="size-5" />}
           accent="info"
         />
         <AdminStatCard
-          title="Push Failures"
-          value={summary.pushFailureCount ?? null}
-          unavailableReason="Web Push provider logs are external"
+          title="Push Failures / Invalid"
+          value={
+            summary.pushFailureCount !== null
+              ? `${summary.pushFailureCount} (${summary.invalidTokenCount ?? 0} invalid)`
+              : null
+          }
+          unavailableReason="No failed push attempts recorded yet"
           icon={<Info className="size-5" />}
           accent="warning"
         />

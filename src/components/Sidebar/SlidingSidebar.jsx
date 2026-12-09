@@ -9,6 +9,7 @@ import {
   Bell,
   Archive,
   Bookmark,
+  Star,
   User,
   Shield,
   Palette,
@@ -248,6 +249,14 @@ export const SlidingSidebar = ({ mobileOnly = false }) => {
       badge: 0,
       active: location.pathname === "/saved",
       onClick: () => handleNav("/saved"),
+    },
+    {
+      id: "favorites",
+      label: "Favorites",
+      icon: Star,
+      badge: 0,
+      active: location.pathname === "/favorites",
+      onClick: () => handleNav("/favorites"),
     },
     {
       id: "ai-studio",

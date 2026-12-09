@@ -2,7 +2,9 @@ import {
   decryptFrom,
   decryptGroupText,
   getGroupLatestVersion,
+  hydrateEncryptedMedia,
   loadGroupKeys,
+  parseMediaEnvelope,
   whenE2EEReady,
 } from "./e2ee.js";
 import { useAuthStore } from "../store/useAuthStore.js";
@@ -56,11 +58,13 @@ const decryptWith = async (m, fn) => {
   }
   const cipher = m._cipher ?? m.text;
   try {
-    const text = await fn(cipher, m.iv);
+    const rawPlain = await fn(cipher, m.iv);
+    const mediaMeta = parseMediaEnvelope(rawPlain);
     const { _cipher: _drop, ...rest } = m;
     return {
       ...rest,
-      text,
+      text: mediaMeta ? mediaMeta.caption || "" : rawPlain,
+      encryptedMediaMeta: mediaMeta || rest.encryptedMediaMeta || null,
       decrypted: true,
       decryptFailed: false,
       cryptoState: "decrypted",
@@ -145,6 +149,9 @@ export const decryptDmMessage = async (m, meId, fallbackPeer) => {
     return decryptFrom(peer, cipher, iv, m);
   };
   let out = await decryptWith(m, fn);
+  if (out.encryptedMedia && out.encryptedMediaMeta) {
+    out = await hydrateEncryptedMedia(out);
+  }
   if (out.replyTo) {
     const replyFn = async (cipher, iv) => {
       await whenE2EEReady();
@@ -166,25 +173,35 @@ export const decryptDmPreview = (lm, peerId) =>
       })
     : lm;
 
-const groupFn = (groupId, keyVersion) => (cipher, iv) =>
-  decryptGroupText(
+const groupFn = (groupId, msgOrVersion) => (cipher, iv) => {
+  const isObj = msgOrVersion && typeof msgOrVersion === "object";
+  const keyVersion = isObj ? msgOrVersion.keyVersion : msgOrVersion;
+  return decryptGroupText(
     groupId,
     keyVersion ?? getGroupLatestVersion(groupId),
     cipher,
     iv,
+    isObj ? msgOrVersion : null,
   );
+};
 
 export const decryptGroupMessage = async (m, fallbackGroupId) => {
   if (!m) return m;
   const gid = getId(m.groupId || fallbackGroupId);
   if (!gid) return m;
-  let out = await decryptWith(m, groupFn(gid, m.keyVersion));
+  let out = await decryptWith(m, groupFn(gid, m));
+  if (out.encryptedMedia && out.encryptedMediaMeta) {
+    out = await hydrateEncryptedMedia(out);
+  }
   if (out.replyTo) {
     out = {
       ...out,
       replyTo: await decryptWith(
         out.replyTo,
-        groupFn(gid, out.replyTo.keyVersion ?? m.keyVersion),
+        groupFn(gid, {
+          ...out.replyTo,
+          keyVersion: out.replyTo.keyVersion ?? m.keyVersion,
+        }),
       ),
     };
   }
@@ -212,7 +229,7 @@ export const decryptGroupList = async (list, groupId) => {
 export const decryptGroupPreview = (lm, groupId) => {
   const gid = getId(groupId);
   return lm && typeof lm === "object" && gid
-    ? decryptWith(lm, groupFn(gid, lm.keyVersion))
+    ? decryptWith(lm, groupFn(gid, lm))
     : lm;
 };
 
@@ -222,14 +239,29 @@ export const decryptGroupEdit = async ({
   iv,
   keyVersion,
   encrypted,
+  senderId,
+  encryptionVersion,
+  algorithm,
 }) => {
   const gid = getId(groupId);
   if (!encrypted || !iv || !gid) {
     return { text: text ?? "", decrypted: true, decryptFailed: false };
   }
   try {
-    const plain = await groupFn(gid, keyVersion)(text, iv);
-    return { text: plain, decrypted: true, decryptFailed: false };
+    const rawPlain = await decryptGroupText(
+      gid,
+      keyVersion ?? getGroupLatestVersion(gid),
+      text,
+      iv,
+      { senderId, keyVersion, encryptionVersion, algorithm },
+    );
+    const mediaMeta = parseMediaEnvelope(rawPlain);
+    return {
+      text: mediaMeta ? mediaMeta.caption || "" : rawPlain,
+      encryptedMediaMeta: mediaMeta || null,
+      decrypted: true,
+      decryptFailed: false,
+    };
   } catch (err) {
     console.error("[E2EE] Group edit decrypt failed:", gid, err);
     return { text: "", decrypted: false, decryptFailed: true };

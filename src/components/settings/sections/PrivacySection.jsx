@@ -22,6 +22,7 @@ import ContactExclusionModal from "../privacy/ContactExclusionModal";
 import BlockedContactsModal from "../privacy/BlockedContactsModal";
 import PrivacyCheckupModal from "../privacy/PrivacyCheckupModal";
 import AppLockModal from "../privacy/AppLockModal";
+import TrustedDevicesSection from "../../e2ee/TrustedDevicesSection";
 
 export default function PrivacySection({
   privacy,
@@ -384,6 +385,8 @@ export default function PrivacySection({
           </div>
         </div>
       </SettingsCard>
+
+      <TrustedDevicesSection />
 
       {/* Modals */}
       <ContactExclusionModal

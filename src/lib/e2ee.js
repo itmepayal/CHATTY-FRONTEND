@@ -7,6 +7,10 @@ import {
   fetchActiveDevicesForUsers,
   clearDeviceCache,
   touchDeviceActivity,
+  verifyPeerIdentityKey,
+  computeSafetyNumber,
+  markPeerVerified,
+  acceptPeerKeyChange,
 } from "./e2ee/e2eeDevice.js";
 import {
   getCachedPlaintext,
@@ -57,12 +61,185 @@ export const unb64 = (str) => {
 const randomIv = () =>
   crypto.getRandomValues(new Uint8Array(CRYPTO_PARAMS.AES_GCM_IV_BYTES));
 
+const normalizeId = (v) => {
+  if (!v) return "";
+  if (typeof v === "object") return String(v._id ?? v.id ?? "");
+  return String(v);
+};
+
+export const buildDmMessageAad = (
+  senderId,
+  receiverId,
+  senderDeviceId,
+  keyVersion,
+) =>
+  enc.encode(
+    `chatty:dm:v2|sender=${normalizeId(senderId)}|receiver=${normalizeId(receiverId)}|senderDevice=${String(senderDeviceId || "default")}|keyVersion=${Number(keyVersion || 1)}`,
+  );
+
+export const buildEnvelopeAad = (userId, deviceId, keyVersion) =>
+  enc.encode(
+    `chatty:env:v2|user=${normalizeId(userId)}|device=${String(deviceId || "default")}|keyVersion=${Number(keyVersion || 1)}`,
+  );
+
+export const buildGroupMessageAad = (groupId, senderId, keyVersion) =>
+  enc.encode(
+    `chatty:group:v2|group=${normalizeId(groupId)}|sender=${normalizeId(senderId)}|keyVersion=${Number(keyVersion || 1)}`,
+  );
+
+export const buildMediaAad = (mimeType, byteLength) =>
+  enc.encode(
+    `chatty:media:v2|mime=${String(mimeType || "application/octet-stream")}|size=${Number(byteLength || 0)}`,
+  );
+
+export const sha256Hex = async (bytes) => {
+  const hashBuffer = await subtle.digest("SHA-256", bytes);
+  return Array.from(new Uint8Array(hashBuffer))
+    .map((b) => b.toString(16).padStart(2, "0"))
+    .join("");
+};
+
+export const parseMediaEnvelope = (text) => {
+  if (
+    typeof text !== "string" ||
+    !text.startsWith(CRYPTO_PARAMS.MEDIA_ENVELOPE_PREFIX)
+  ) {
+    return null;
+  }
+  try {
+    const parsed = JSON.parse(
+      text.slice(CRYPTO_PARAMS.MEDIA_ENVELOPE_PREFIX.length),
+    );
+    if (!parsed || typeof parsed !== "object" || !parsed.mediaKey || !parsed.mediaIv) {
+      return null;
+    }
+    return parsed;
+  } catch {
+    return null;
+  }
+};
+
+export const encryptMediaFile = async (input, options = {}) => {
+  assertCryptoSubtle();
+  let plainBytes;
+  let mimeType = options.mimeType || "application/octet-stream";
+  let fileName = options.fileName || "attachment";
+
+  if (input instanceof Uint8Array) {
+    plainBytes = input;
+  } else if (input instanceof ArrayBuffer) {
+    plainBytes = new Uint8Array(input);
+  } else if (input && typeof input.arrayBuffer === "function") {
+    plainBytes = new Uint8Array(await input.arrayBuffer());
+    mimeType = input.type || mimeType;
+    fileName = input.name || fileName;
+  } else {
+    throw new Error("invalid-media-input");
+  }
+
+  const mediaKeyRaw = crypto.getRandomValues(new Uint8Array(32));
+  const mediaIv = randomIv();
+  try {
+    const mediaKey = await subtle.importKey("raw", mediaKeyRaw, "AES-GCM", false, [
+      "encrypt",
+    ]);
+    const aad = buildMediaAad(mimeType, plainBytes.byteLength);
+    const ct = await subtle.encrypt(
+      { name: "AES-GCM", iv: mediaIv, additionalData: aad },
+      mediaKey,
+      plainBytes,
+    );
+    const encryptedBytes = new Uint8Array(ct);
+    const cipherSha256 = await sha256Hex(encryptedBytes);
+    const meta = {
+      v: 2,
+      mediaKey: b64(mediaKeyRaw),
+      mediaIv: b64(mediaIv),
+      mimeType,
+      fileName,
+      size: plainBytes.byteLength,
+      cipherSize: encryptedBytes.byteLength,
+      cipherSha256,
+      duration: options.duration ?? null,
+      kind: options.kind ?? null,
+      caption: options.caption ?? "",
+    };
+    const metadataString = `${CRYPTO_PARAMS.MEDIA_ENVELOPE_PREFIX}${JSON.stringify(meta)}`;
+    const encryptedBlob =
+      typeof Blob !== "undefined"
+        ? new Blob([encryptedBytes], { type: "application/octet-stream" })
+        : null;
+    return { encryptedBytes, encryptedBlob, metadataString, meta };
+  } finally {
+    mediaKeyRaw.fill(0);
+  }
+};
+
+export const decryptMediaBytes = async (encryptedBytes, meta) => {
+  assertCryptoSubtle();
+  if (!meta?.mediaKey || !meta?.mediaIv) {
+    throw new Error("INVALID_MEDIA_ENVELOPE");
+  }
+  const cipherBytes =
+    encryptedBytes instanceof Uint8Array
+      ? encryptedBytes
+      : new Uint8Array(encryptedBytes);
+
+  if (meta.cipherSha256) {
+    const actualSha = await sha256Hex(cipherBytes);
+    if (actualSha !== meta.cipherSha256) {
+      throw new Error("MEDIA_INTEGRITY_FAILED");
+    }
+  }
+
+  const keyBytes = unb64(meta.mediaKey);
+  try {
+    const mediaKey = await subtle.importKey("raw", keyBytes, "AES-GCM", false, [
+      "decrypt",
+    ]);
+    const aad = buildMediaAad(meta.mimeType, meta.size);
+    const pt = await subtle.decrypt(
+      { name: "AES-GCM", iv: unb64(meta.mediaIv), additionalData: aad },
+      mediaKey,
+      cipherBytes,
+    );
+    return {
+      bytes: new Uint8Array(pt),
+      mimeType: meta.mimeType || "application/octet-stream",
+      fileName: meta.fileName || "attachment",
+    };
+  } finally {
+    keyBytes.fill(0);
+  }
+};
+
 const peerCache = new Map();
 const sharedCache = new Map();
 const groupKeyCache = new Map();
 const groupLatest = new Map();
 const loading = new Map();
 const lastLoad = new Map();
+const mediaBlobUrlCache = new Map();
+
+export const clearDecryptedMediaCache = () => {
+  for (const url of mediaBlobUrlCache.values()) {
+    try {
+      if (typeof url === "string" && url.startsWith("blob:")) {
+        URL.revokeObjectURL(url);
+      }
+    } catch {
+      // ignore
+    }
+  }
+  mediaBlobUrlCache.clear();
+};
+
+export {
+  computeSafetyNumber,
+  verifyPeerIdentityKey,
+  markPeerVerified,
+  acceptPeerKeyChange,
+};
 
 export const getE2EEStatus = () => e2eeManager.getStatus();
 export const whenE2EEReady = () => e2eeManager.whenReady();
@@ -70,6 +247,7 @@ export const whenE2EEReady = () => e2eeManager.whenReady();
 export const clearE2EECache = () => {
   e2eeManager.clear();
   clearDeviceCache();
+  clearDecryptedMediaCache();
   peerCache.clear();
   sharedCache.clear();
   groupKeyCache.clear();
@@ -197,15 +375,24 @@ export const encryptFor = async (peerId, plaintext) => {
     throw new Error("e2ee-not-ready");
   }
 
-  // 1. Random 32-byte AES-GCM message key, encrypt plaintext with a random 12-byte IV
+  const myDeviceId = getDeviceId();
+  const senderKeyVersion = me.version || 1;
+
+  // 1. Random 32-byte AES-GCM message key, encrypt plaintext with a random 12-byte IV + v2 AAD
   const msgKeyRaw = crypto.getRandomValues(new Uint8Array(32));
   const msgKey = await subtle.importKey("raw", msgKeyRaw, "AES-GCM", false, [
     "encrypt",
     "decrypt",
   ]);
   const msgIv = randomIv();
+  const dmAad = buildDmMessageAad(
+    me.userId,
+    peerId,
+    myDeviceId,
+    senderKeyVersion,
+  );
   const ct = await subtle.encrypt(
-    { name: "AES-GCM", iv: msgIv },
+    { name: "AES-GCM", iv: msgIv, additionalData: dmAad },
     msgKey,
     enc.encode(plaintext),
   );
@@ -226,11 +413,29 @@ export const encryptFor = async (peerId, plaintext) => {
       userId: String(peerId),
       deviceId: "default",
       publicKey: peer.jwk,
+      keyVersion: 1,
     });
   }
 
+  // Non-blocking peer identity verification check (TOFU / key-change detection)
+  const primaryPeerDev = destDevices.find(
+    (d) => String(d.userId) === String(peerId),
+  );
+  if (primaryPeerDev?.publicKey && String(peerId) !== String(me.userId)) {
+    verifyPeerIdentityKey(me.userId, peerId, primaryPeerDev.publicKey)
+      .then((res) => {
+        if (res?.changed && typeof window !== "undefined") {
+          window.dispatchEvent(
+            new CustomEvent("e2ee:peer-key-changed", {
+              detail: { peerId: String(peerId), ...res },
+            }),
+          );
+        }
+      })
+      .catch(() => {});
+  }
+
   // ALWAYS add my current device (getDeviceId(), me.publicJwk)
-  const myDeviceId = getDeviceId();
   const hasMyDevice = destDevices.some(
     (d) => String(d.userId) === String(me.userId) && d.deviceId === myDeviceId,
   );
@@ -239,7 +444,7 @@ export const encryptFor = async (peerId, plaintext) => {
       userId: String(me.userId),
       deviceId: myDeviceId,
       publicKey: me.publicJwk,
-      keyVersion: me.version || 1,
+      keyVersion: senderKeyVersion,
     });
   }
 
@@ -271,15 +476,21 @@ export const encryptFor = async (peerId, plaintext) => {
   );
   const ephemeralPublicB64 = b64(ephemeralPublicRaw);
 
-  // For each target device: wrapKey = deriveShared(ephemeralPrivate, devicePublic); wrap message key with AES-GCM and fresh IV
+  // For each target device: wrapKey = deriveShared(ephemeralPrivate, devicePublic); wrap message key with AES-GCM + fresh IV + envelope AAD
   const keyEnvelopes = [];
   for (const dev of uniqueDevices) {
     try {
+      const targetKeyVersion = dev.keyVersion || 1;
       const devPubKey = await importPublic(dev.publicKey);
       const wrapKey = await deriveShared(ephemeralPair.privateKey, devPubKey);
       const wrapIv = randomIv();
+      const envAad = buildEnvelopeAad(
+        dev.userId,
+        dev.deviceId,
+        targetKeyVersion,
+      );
       const wrapped = await subtle.encrypt(
-        { name: "AES-GCM", iv: wrapIv },
+        { name: "AES-GCM", iv: wrapIv, additionalData: envAad },
         wrapKey,
         msgKeyRaw,
       );
@@ -289,20 +500,22 @@ export const encryptFor = async (peerId, plaintext) => {
         userId: String(dev.userId),
         wrappedKey: `v2:${ephemeralPublicB64}:${b64(wrapped)}`,
         iv: b64(wrapIv),
-        keyVersion: dev.keyVersion || 1,
+        keyVersion: targetKeyVersion,
       });
     } catch {
       // Continue wrapping for remaining devices if one fails
     }
   }
+  msgKeyRaw.fill(0);
 
   return {
     text: b64(ct),
     iv: b64(msgIv),
     keyEnvelopes,
     senderDeviceId: myDeviceId,
-    keyVersion: me.version || 1,
-    algorithm: "ECDH-P256-HKDF-AES-256-GCM",
+    keyVersion: senderKeyVersion,
+    encryptionVersion: CRYPTO_PARAMS.PROTOCOL_VERSION,
+    algorithm: CRYPTO_PARAMS.ALGORITHM_V2,
   };
 };
 
@@ -314,6 +527,51 @@ export const decryptFrom = async (peerId, cipherB64, ivB64, message = null) => {
   const myDeviceId = getDeviceId();
   const envelopes = message?.keyEnvelopes || [];
   const msgId = message?.id || message?._id || null;
+  const cacheKey = msgId ? `${msgId}:${String(cipherB64 || "").slice(0, 24)}` : null;
+  const isMlsV3 =
+    message?.protocolVersion === "mls-v3" ||
+    message?.encryptionVersion === 3 ||
+    message?.algorithm === "MLS-RFC9420";
+  if (isMlsV3) {
+    const { webMlsCoordinator } = await import("./e2ee/mlsCoordinator.js");
+    const res = await webMlsCoordinator.handleMlsSocketEvent("e2ee:mls:message", {
+      id: msgId || undefined,
+      mlsGroupId: message?.mlsGroupId,
+      epoch: message?.mlsEpoch ?? 0,
+      payload: cipherB64,
+    });
+    if (res?.handled && typeof res?.result?.plaintextUtf8 === "string") {
+      return res.result.plaintextUtf8;
+    }
+    throw new Error(res?.reason || "MLS_DECRYPTION_UNAVAILABLE");
+  }
+
+  if (
+    message?.encryptionVersion != null &&
+    Number(message.encryptionVersion) > CRYPTO_PARAMS.PROTOCOL_VERSION
+  ) {
+    throw new Error("UNSUPPORTED_PROTOCOL_VERSION");
+  }
+
+  const isV2 =
+    message?.encryptionVersion === CRYPTO_PARAMS.PROTOCOL_VERSION ||
+    message?.algorithm === CRYPTO_PARAMS.ALGORITHM_V2;
+  const msgSenderId = normalizeId(message?.senderId) || normalizeId(peerId);
+  const msgReceiverId =
+    normalizeId(message?.receiverId) ||
+    (msgSenderId === normalizeId(me?.userId)
+      ? normalizeId(peerId)
+      : normalizeId(me?.userId));
+  const msgSenderDeviceId = String(message?.senderDeviceId || "default");
+  const msgKeyVersion = Number(message?.keyVersion || 1);
+  const dmAad = isV2
+    ? buildDmMessageAad(
+        msgSenderId,
+        msgReceiverId,
+        msgSenderDeviceId,
+        msgKeyVersion,
+      )
+    : null;
 
   if (!me?.privateKey || e2eeManager.status !== E2EE_STATUS.READY) {
     console.warn("[E2EE_DEBUG] decryptFrom aborted - not ready", {
@@ -327,8 +585,8 @@ export const decryptFrom = async (peerId, cipherB64, ivB64, message = null) => {
     throw new Error("e2ee-not-ready");
   }
 
-  if (msgId) {
-    const cachedPlain = getCachedPlaintext(me.userId, msgId);
+  if (cacheKey) {
+    const cachedPlain = getCachedPlaintext(me.userId, cacheKey);
     if (typeof cachedPlain === "string") {
       return cachedPlain;
     }
@@ -402,14 +660,25 @@ export const decryptFrom = async (peerId, cipherB64, ivB64, message = null) => {
               const wrappedBytes = unb64(parts[2]);
               const ephemPubKey = await importPublicRaw(ephemPubRaw);
               const wrapKey = await deriveShared(keyEntry.privateKey, ephemPubKey);
+              const unwrapParams = isV2
+                ? {
+                    name: "AES-GCM",
+                    iv: unb64(env.iv),
+                    additionalData: buildEnvelopeAad(
+                      env.userId || me.userId,
+                      env.deviceId || myDeviceId,
+                      env.keyVersion || 1,
+                    ),
+                  }
+                : { name: "AES-GCM", iv: unb64(env.iv) };
               rawMsgKey = await subtle.decrypt(
-                { name: "AES-GCM", iv: unb64(env.iv) },
+                unwrapParams,
                 wrapKey,
                 wrappedBytes,
               );
             }
-          } else {
-            // else (legacy envelope): old logic with sender identity public key
+          } else if (!isV2) {
+            // Legacy v1 envelope without AAD (never permitted on v2 messages)
             const isMyOwnMessage =
               message?.senderId != null &&
               String(message.senderId) === String(me.userId);
@@ -433,14 +702,17 @@ export const decryptFrom = async (peerId, cipherB64, ivB64, message = null) => {
               false,
               ["decrypt"],
             );
+            const decryptParams = dmAad
+              ? { name: "AES-GCM", iv: unb64(ivB64), additionalData: dmAad }
+              : { name: "AES-GCM", iv: unb64(ivB64) };
             const pt = await subtle.decrypt(
-              { name: "AES-GCM", iv: unb64(ivB64) },
+              decryptParams,
               msgKey,
               unb64(cipherB64),
             );
             const decoded = dec.decode(pt);
-            if (msgId) {
-              setCachedPlaintext(me.userId, msgId, decoded);
+            if (cacheKey) {
+              setCachedPlaintext(me.userId, cacheKey, decoded);
             }
             return decoded;
           }
@@ -455,7 +727,20 @@ export const decryptFrom = async (peerId, cipherB64, ivB64, message = null) => {
     }
   }
 
-  // if all fail: legacy pairwise decrypt (pairKey + historical keys) with one cache-clear retry
+  if (isV2) {
+    // Strictly reject v2 downgrade to unauthenticated pairwise v1 fallback
+    if (Array.isArray(envelopes) && envelopes.length > 0) {
+      const hasMyEnvelope = envelopes.some(
+        (e) => String(e.userId) === String(me.userId),
+      );
+      if (!hasMyEnvelope) {
+        throw new Error("DECRYPTION_KEY_UNAVAILABLE");
+      }
+    }
+    throw new Error("MESSAGE_DECRYPTION_FAILED");
+  }
+
+  // if all fail on legacy v1 messages: pairwise decrypt (pairKey + historical keys) with one cache-clear retry
   const runPairwise = async () => {
     const peer = await fetchPeer(peerId);
     if (!peer?.key) throw new Error("peer-has-no-key");
@@ -487,8 +772,8 @@ export const decryptFrom = async (peerId, cipherB64, ivB64, message = null) => {
 
   try {
     const plain = await runPairwise();
-    if (msgId) {
-      setCachedPlaintext(me.userId, msgId, plain);
+    if (cacheKey) {
+      setCachedPlaintext(me.userId, cacheKey, plain);
     }
     return plain;
   } catch (pairErr1) {
@@ -496,8 +781,8 @@ export const decryptFrom = async (peerId, cipherB64, ivB64, message = null) => {
     sharedCache.delete(String(peerId));
     try {
       const plain = await runPairwise();
-      if (msgId) {
-        setCachedPlaintext(me.userId, msgId, plain);
+      if (cacheKey) {
+        setCachedPlaintext(me.userId, cacheKey, plain);
       }
       return plain;
     } catch (pairErr2) {
@@ -578,22 +863,36 @@ export const loadGroupKeys = (groupId, { force = false } = {}) => {
     const { latestVersion = 0, keys = [] } = res.data?.data || {};
     groupLatest.set(id, latestVersion);
 
+    const candidateKeys = [
+      me.privateKey,
+      ...((Array.isArray(me.keyHistory) ? [...me.keyHistory] : [])
+        .reverse()
+        .map((h) => h?.privateKey)
+        .filter(Boolean)),
+    ];
+
     for (const k of keys) {
       const ck = gk(id, k.version);
       if (groupKeyCache.has(ck) || !k.wrapperPublicKey) continue;
+      let wrapperPub = null;
       try {
-        const shared = await deriveShared(
-          me.privateKey,
-          await importPublic(k.wrapperPublicKey),
-        );
-        const raw = await subtle.decrypt(
-          { name: "AES-GCM", iv: unb64(k.iv) },
-          shared,
-          unb64(k.wrappedKey),
-        );
-        groupKeyCache.set(ck, await importGroupKey(raw));
+        wrapperPub = await importPublic(k.wrapperPublicKey);
       } catch {
-        void 0;
+        continue;
+      }
+      for (const priv of candidateKeys) {
+        try {
+          const shared = await deriveShared(priv, wrapperPub);
+          const raw = await subtle.decrypt(
+            { name: "AES-GCM", iv: unb64(k.iv) },
+            shared,
+            unb64(k.wrappedKey),
+          );
+          groupKeyCache.set(ck, await importGroupKey(raw));
+          break;
+        } catch {
+          void 0;
+        }
       }
     }
     return latestVersion;
@@ -626,6 +925,10 @@ export const exportGroupKeyRaw = async (groupId, version) => {
 export const encryptGroupText = async (groupId, plaintext) => {
   assertCryptoSubtle();
   await e2eeManager.whenReady();
+  const me = e2eeManager.me;
+  if (!me?.userId || e2eeManager.status !== E2EE_STATUS.READY) {
+    throw new Error("e2ee-not-ready");
+  }
   const id = String(groupId);
   let version = groupLatest.get(id);
   if (!version) version = await loadGroupKeys(id, { force: true });
@@ -642,25 +945,195 @@ export const encryptGroupText = async (groupId, plaintext) => {
   }
 
   const iv = randomIv();
+  const aad = buildGroupMessageAad(id, me.userId, version);
   const ct = await subtle.encrypt(
-    { name: "AES-GCM", iv },
+    { name: "AES-GCM", iv, additionalData: aad },
     key,
     enc.encode(plaintext),
   );
-  return { text: b64(ct), iv: b64(iv), keyVersion: version };
+  return {
+    text: b64(ct),
+    iv: b64(iv),
+    keyVersion: version,
+    senderDeviceId: getDeviceId(),
+    encryptionVersion: CRYPTO_PARAMS.PROTOCOL_VERSION,
+    algorithm: CRYPTO_PARAMS.ALGORITHM_V2,
+  };
 };
 
-export const decryptGroupText = async (groupId, version, cipherB64, ivB64) => {
+export const decryptGroupText = async (
+  groupId,
+  version,
+  cipherB64,
+  ivB64,
+  messageMeta = null,
+) => {
   assertCryptoSubtle();
   await e2eeManager.whenReady();
-  const key = await getGroupKey(String(groupId), Number(version));
+  const gid = String(groupId);
+  const ver = Number(version);
+  const isMlsV3 =
+    messageMeta?.protocolVersion === "mls-v3" ||
+    messageMeta?.encryptionVersion === 3 ||
+    messageMeta?.algorithm === "MLS-RFC9420";
+  if (isMlsV3) {
+    const { webMlsCoordinator } = await import("./e2ee/mlsCoordinator.js");
+    const res = await webMlsCoordinator.handleMlsSocketEvent("e2ee:mls:message", {
+      id: messageMeta?.id || messageMeta?._id || undefined,
+      mlsGroupId: messageMeta?.mlsGroupId || gid,
+      epoch: messageMeta?.mlsEpoch ?? 0,
+      payload: cipherB64,
+    });
+    if (res?.handled && typeof res?.result?.plaintextUtf8 === "string") {
+      return res.result.plaintextUtf8;
+    }
+    throw new Error(res?.reason || "MLS_DECRYPTION_UNAVAILABLE");
+  }
+
+  if (
+    messageMeta?.encryptionVersion != null &&
+    Number(messageMeta.encryptionVersion) > CRYPTO_PARAMS.PROTOCOL_VERSION
+  ) {
+    throw new Error("UNSUPPORTED_PROTOCOL_VERSION");
+  }
+
+  const key = await getGroupKey(gid, ver);
   if (!key) throw new Error("no-group-key");
+
+  const isV2 =
+    messageMeta?.encryptionVersion === CRYPTO_PARAMS.PROTOCOL_VERSION ||
+    messageMeta?.algorithm === CRYPTO_PARAMS.ALGORITHM_V2;
+
+  if (isV2) {
+    const senderId = normalizeId(messageMeta?.senderId || messageMeta?.sender);
+    if (!senderId) {
+      throw new Error("GROUP_V2_MISSING_SENDER");
+    }
+    const aad = buildGroupMessageAad(gid, senderId, ver);
+    const pt = await subtle.decrypt(
+      { name: "AES-GCM", iv: unb64(ivB64), additionalData: aad },
+      key,
+      unb64(cipherB64),
+    );
+    return dec.decode(pt);
+  }
+
   const pt = await subtle.decrypt(
     { name: "AES-GCM", iv: unb64(ivB64) },
     key,
     unb64(cipherB64),
   );
   return dec.decode(pt);
+};
+
+export const applyDecryptedMediaUrl = (msg, url, meta) => {
+  if (!msg || !meta) return msg;
+  const mimeType = meta.mimeType || "application/octet-stream";
+  const kind =
+    meta.kind ||
+    (mimeType.startsWith("image/")
+      ? "image"
+      : mimeType.startsWith("video/")
+        ? "video"
+        : mimeType.startsWith("audio/")
+          ? "voice"
+          : "file");
+  const out = { ...msg };
+  if (kind === "image") {
+    out.image = {
+      url,
+      mimeType,
+      name: meta.fileName || "image",
+      size: meta.size || 0,
+    };
+    out.file = null;
+  } else if (kind === "video") {
+    out.video = {
+      url,
+      mimeType,
+      duration: meta.duration || 0,
+      name: meta.fileName || "video",
+      size: meta.size || 0,
+    };
+    out.file = null;
+  } else if (kind === "voice") {
+    out.audio = {
+      url,
+      mimeType,
+      duration: meta.duration || 0,
+      name: meta.fileName || "voice",
+      size: meta.size || 0,
+    };
+    out.file = null;
+  } else {
+    out.file = {
+      url,
+      mimeType,
+      name: meta.fileName || "attachment",
+      size: meta.size || 0,
+    };
+  }
+  return out;
+};
+
+export const cacheDecryptedMediaUrl = (encUrl, cipherSha256, objUrl) => {
+  if (!encUrl || !objUrl) return;
+  mediaBlobUrlCache.set(`${encUrl}:${cipherSha256 || ""}`, objUrl);
+};
+
+export const hydrateEncryptedMedia = async (msg) => {
+  if (!msg || !msg.encryptedMedia || !msg.encryptedMediaMeta) return msg;
+  if (
+    msg.image?.url?.startsWith("blob:") ||
+    msg.video?.url?.startsWith("blob:") ||
+    msg.audio?.url?.startsWith("blob:") ||
+    msg.file?.url?.startsWith("blob:")
+  ) {
+    return msg;
+  }
+  const meta = msg.encryptedMediaMeta;
+  const encUrl =
+    msg.file?.url || msg.image?.url || msg.audio?.url || msg.video?.url || null;
+  if (!encUrl) return msg;
+
+  const cacheKey = `${encUrl}:${meta.cipherSha256 || ""}`;
+  const cachedUrl = mediaBlobUrlCache.get(cacheKey);
+  if (cachedUrl) {
+    return applyDecryptedMediaUrl(msg, cachedUrl, meta);
+  }
+
+  if (typeof fetch !== "function" || typeof URL?.createObjectURL !== "function") {
+    return msg;
+  }
+
+  try {
+    const resp = await fetch(encUrl);
+    if (!resp.ok) throw new Error(`HTTP ${resp.status}`);
+    const ab = await resp.arrayBuffer();
+    const { bytes, mimeType } = await decryptMediaBytes(
+      new Uint8Array(ab),
+      meta,
+    );
+    const objUrl = URL.createObjectURL(new Blob([bytes], { type: mimeType }));
+    mediaBlobUrlCache.set(cacheKey, objUrl);
+    return applyDecryptedMediaUrl(msg, objUrl, meta);
+  } catch (err) {
+    console.warn("[E2EE Media] Failed to decrypt media attachment:", err?.message);
+    return {
+      ...msg,
+      image: null,
+      video: null,
+      audio: null,
+      file: msg.file
+        ? {
+            ...msg.file,
+            url: null,
+            name: meta.fileName || msg.file.name || "Encrypted attachment",
+            encryptedMediaLocked: true,
+          }
+        : null,
+    };
+  }
 };
 
 export const forgetGroup = (groupId) => {

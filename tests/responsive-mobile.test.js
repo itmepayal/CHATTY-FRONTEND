@@ -20,31 +20,30 @@ describe("Mobile-First Responsive Redesign Validation Suite", () => {
     );
   });
 
-  it("2. E2EE Warning Banner is compact with collapsible state & reopen access", async () => {
+  it("2. One-Tap Device Approval Request Screen replaces legacy warning banner cleanly", async () => {
     const fs = await import("node:fs");
-    const content = fs.readFileSync(
+    const bannerContent = fs.readFileSync(
       "src/components/e2ee/E2EEStatusBanner.jsx",
       "utf8",
     );
-    assert.match(
-      content,
-      /isRestoreDismissed/,
-      "E2EE banner must maintain dismiss / collapse state",
+    const requestScreenContent = fs.readFileSync(
+      "src/components/e2ee/DeviceLinkRequestScreen.jsx",
+      "utf8",
+    );
+    assert.doesNotMatch(
+      bannerContent,
+      /New device detected|Link Device|Recovery Key/,
+      "Legacy yellow New device detected banner must be removed",
     );
     assert.match(
-      content,
-      /New device detected/,
-      "E2EE banner must include 'New device detected'",
+      requestScreenContent,
+      /Waiting for approval on your other device\.\.\./,
+      "New device request screen must show waiting message",
     );
     assert.match(
-      content,
-      /Link Device/,
-      "E2EE banner must include primary 'Link Device' action",
-    );
-    assert.match(
-      content,
-      /Recovery Key/,
-      "E2EE banner must include secondary 'Recovery Key' action",
+      requestScreenContent,
+      /Can&apos;t access your other device\?/,
+      "Fallback option must remain collapsed under expandable link",
     );
   });
 

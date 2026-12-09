@@ -4,6 +4,7 @@ import {
   Route,
   Routes,
   useLocation,
+  useNavigate,
   useSearchParams,
 } from "react-router-dom";
 import { CustomToastContainer } from "./components/toast";
@@ -19,6 +20,7 @@ import ResetPasswordPage from "./pages/auth/ResetPasswordPage";
 import LandingPage from "./pages/LandingPage";
 import UserProfileRoute from "./pages/UserProfileRoute";
 import SavedMessagesPage from "./pages/SavedMessagesPage";
+import FavoritesContactsPage from "./pages/FavoritesContactsPage";
 import AiStudioPage from "./pages/AiStudioPage";
 import { registerProtocolHandlerIfSupported } from "./utils/deepLink";
 
@@ -42,6 +44,8 @@ import { useAppLockStore } from "./store/useAppLockStore.js";
 import { usePrivacyStore } from "./store/usePrivacyStore.js";
 import { useChatLockStore } from "./store/useChatLockStore.js";
 import { useNotificationStore } from "./store/useNotificationStore.js";
+import { ensureWebPushSubscribed } from "./services/pushSubscriptionManager.js";
+import { navigateForNotification } from "./utils/notificationNavigation.js";
 import { useSlidingSidebarStore } from "./store/useSlidingSidebarStore.js";
 import SlidingSidebar from "./components/Sidebar/SlidingSidebar.jsx";
 import GiftAnimationOverlay from "./components/Chat/gift/GiftAnimationOverlay.jsx";
@@ -59,6 +63,9 @@ import StoryCreatorModal from "./components/stories/StoryCreatorModal.jsx";
 import StoryViewersModal from "./components/stories/StoryViewersModal.jsx";
 import MyStoriesModal from "./components/stories/MyStoriesModal.jsx";
 import AdminRoutes from "./admin/routes/AdminRoutes";
+import { useE2EE } from "./hooks/useE2EE.js";
+import DeviceLinkRequestScreen from "./components/e2ee/DeviceLinkRequestScreen.jsx";
+import DeviceLinkApprovalModal from "./components/e2ee/DeviceLinkApprovalModal.jsx";
 import { resolvePostLoginDestination } from "./admin/utils/postLoginRedirect";
 
 const AuthRedirect = () => {
@@ -77,24 +84,33 @@ const App = () => {
   useApplySettings();
   const { authUser, checkAuth, isCheckingAuth } = useAuthStore();
   const socket = useAuthStore((s) => s.socket);
-  const { pathname } = useLocation();
+  const { pathname, search } = useLocation();
+  const navigate = useNavigate();
 
   useEffect(() => {
     registerProtocolHandlerIfSupported();
     if (typeof window !== "undefined" && "serviceWorker" in navigator) {
       navigator.serviceWorker.register("/sw.js").catch(() => {});
-      navigator.serviceWorker.addEventListener("message", (event) => {
+      const onSwMessage = (event) => {
         if (event.data?.type === "CHATTY_NOTIFICATION_CLICK") {
           const data = event.data.data || {};
-          if (data.peerId) {
-            useChatStore.getState().setSelectedUser({ _id: data.peerId });
-          } else if (data.groupId) {
-            useGroupStore.getState().selectGroup({ _id: data.groupId });
-          }
+          void navigateForNotification(
+            {
+              id: data.notificationId,
+              category: data.category,
+              type: data.type,
+              data,
+            },
+            { navigate },
+          );
         }
-      });
+      };
+      navigator.serviceWorker.addEventListener("message", onSwMessage);
+      return () => {
+        navigator.serviceWorker.removeEventListener("message", onSwMessage);
+      };
     }
-  }, []);
+  }, [navigate]);
 
   useEffect(() => {
     checkAuth();
@@ -105,12 +121,45 @@ const App = () => {
     if (uid) {
       useAppLockStore.getState().initAppLock(null, String(uid));
       usePrivacyStore.getState().fetchPrivacy?.();
+      void ensureWebPushSubscribed({ requestPermissionIfNeeded: false });
     } else {
       useAppLockStore.getState().reset?.();
       useChatLockStore.getState().reset?.();
       usePrivacyStore.getState().resetPrivacy?.();
     }
   }, [authUser]);
+
+  // Cold-start URL deep linking from background push click (/chat?user=..., ?group=..., ?storyId=..., ?tab=...)
+  useEffect(() => {
+    if (!authUser || !search) return;
+    const params = new URLSearchParams(search);
+    const peerId = params.get("user");
+    const groupId = params.get("group");
+    const storyId = params.get("storyId");
+    const tab = params.get("tab");
+    const callId = params.get("callId");
+    if (!peerId && !groupId && !storyId && !tab && !callId) return;
+
+    void navigateForNotification({
+      category: peerId
+        ? "message"
+        : groupId
+          ? "group"
+          : storyId
+            ? "story"
+            : tab === "requests"
+              ? "contact"
+              : tab === "calls" || callId
+                ? "call"
+                : "system",
+      data: {
+        peerId: peerId || undefined,
+        groupId: groupId || undefined,
+        storyId: storyId || undefined,
+        callId: callId || undefined,
+      },
+    });
+  }, [authUser, search]);
 
   useEffect(() => {
     if (!socket || !authUser) return;
@@ -208,6 +257,23 @@ const App = () => {
     (Array.isArray(authUser?.adminRoles) && authUser.adminRoles.length > 0);
   const isAdminSession = isAdminRoute || isAdminUser;
   const isAppLocked = useAppLockStore((s) => s.isLocked && s.isConfigured);
+  const deviceLinkDeniedNotice = useAuthStore((s) => s.deviceLinkDeniedNotice);
+  const clearDeviceLinkDeniedNotice = useAuthStore(
+    (s) => s.clearDeviceLinkDeniedNotice,
+  );
+  const {
+    isRestoreRequired,
+    isBackupMissing,
+    isMismatch,
+    newDeviceLinkState,
+  } = useE2EE();
+  const needsDeviceApprovalGate =
+    Boolean(authUser) &&
+    !isAdminRoute &&
+    (isRestoreRequired ||
+      isBackupMissing ||
+      isMismatch ||
+      newDeviceLinkState === "denied");
   const platformConfig = usePlatformConfigStore((s) => s.config);
   const platformStatus = usePlatformConfigStore((s) => s.status);
   const retryCount = usePlatformConfigStore((s) => s.retryCount);
@@ -353,6 +419,19 @@ const App = () => {
     );
   }
 
+  // Gate new untrusted devices until approved by a trusted device or fallback restore
+  if (!isAdminRoute && (deviceLinkDeniedNotice || needsDeviceApprovalGate)) {
+    return (
+      <div className="min-h-screen bg-base-100 text-base-content">
+        <DeviceLinkRequestScreen
+          deniedNotice={deviceLinkDeniedNotice}
+          onClearDeniedNotice={clearDeviceLinkDeniedNotice}
+        />
+        <CustomToastContainer position="top-right" />
+      </div>
+    );
+  }
+
   return (
     <CallProvider socket={socket}>
       <div className="min-h-screen bg-base-100 text-base-content">
@@ -396,6 +475,8 @@ const App = () => {
             path="/saved"
             element={authUser ? <SavedMessagesPage /> : <Navigate to="/login" replace />}
           />
+
+          <Route path="/favorites" element={authUser ? <FavoritesContactsPage /> : <Navigate to="/login" replace />} />
 
           <Route
             path="/ai"
@@ -459,6 +540,7 @@ const App = () => {
             <GroupCallModal />
             <IncomingGroupCall />
             <AppLockScreen />
+            <DeviceLinkApprovalModal />
             <StoryViewerModal />
             <StoryCreatorModal />
             <StoryViewersModal />

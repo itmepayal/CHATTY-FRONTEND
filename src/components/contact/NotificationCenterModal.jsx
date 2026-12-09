@@ -19,19 +19,20 @@ import {
   Shield,
   Info,
   Loader2,
-  ExternalLink,
   ChevronRight,
   Filter,
   Sparkles,
+  CheckSquare,
+  Square,
 } from "lucide-react";
 import { useNotificationStore } from "../../store/useNotificationStore.js";
-import { useChatStore } from "../../store/useChatStore.js";
-import { useGroupStore } from "../../store/useGroupStore.js";
-import { useContactStore } from "../../store/useContactStore.js";
-import { useStoryStore } from "../../store/useStoryStore.js";
 import { useNavigate } from "react-router-dom";
 import { formatDistanceToNow } from "../../utils/timeUtils.js";
 import { axiosInstance } from "../../lib/axios.js";
+import {
+  navigateForNotification,
+  groupNotificationsByDate,
+} from "../../utils/notificationNavigation.js";
 
 const CATEGORY_TABS = [
   { id: "all", label: "All", icon: Bell },
@@ -41,6 +42,7 @@ const CATEGORY_TABS = [
   { id: "call", label: "Calls", icon: Phone },
   { id: "contact", label: "Contacts", icon: UserPlus },
   { id: "story", label: "Stories", icon: Sparkles },
+  { id: "community", label: "Communities", icon: UsersRound },
   { id: "security", label: "Security", icon: Shield },
   { id: "system", label: "System", icon: Info },
 ];
@@ -51,12 +53,17 @@ export const NotificationCenterModal = ({ open, onClose }) => {
     unreadCount,
     categoryCounts,
     loading,
+    loadingMore,
+    hasMore,
     categoryFilter,
     activeTab,
     fetchNotifications,
+    loadMoreNotifications,
     markAsRead,
     markAsUnread,
     markAllAsRead,
+    bulkMarkAsRead,
+    bulkDeleteNotifications,
     clearReadNotifications,
     deleteNotification,
     clearAllNotifications,
@@ -65,9 +72,8 @@ export const NotificationCenterModal = ({ open, onClose }) => {
   } = useNotificationStore();
 
   const [search, setSearch] = useState("");
+  const [selectedIds, setSelectedIds] = useState([]);
   const [reminderActionId, setReminderActionId] = useState(null);
-  const setSelectedUser = useChatStore((s) => s.setSelectedUser);
-  const selectGroup = useGroupStore((s) => s.selectGroup);
   const navigate = useNavigate();
   const handleReminderAction = async (reminderId, action) => { setReminderActionId(reminderId); try { await axiosInstance.post(`/reminders/${reminderId}/${action}`, action === "snooze" ? { preset: "10m" } : {}); await fetchNotifications(); } catch { /* the reminder list exposes retryable server errors */ } finally { setReminderActionId(null); } };
 
@@ -116,46 +122,34 @@ export const NotificationCenterModal = ({ open, onClose }) => {
     return list;
   }, [notifications, activeTab, categoryFilter, search]);
 
+  const groupedNotifications = useMemo(
+    () => groupNotificationsByDate(filteredNotifications),
+    [filteredNotifications],
+  );
+
+  const toggleSelectId = (id) => {
+    setSelectedIds((prev) =>
+      prev.includes(id) ? prev.filter((x) => x !== id) : [...prev, id],
+    );
+  };
+
+  const handleBulkDelete = async () => {
+    if (selectedIds.length === 0) return;
+    await bulkDeleteNotifications(selectedIds);
+    setSelectedIds([]);
+  };
+
+  const handleBulkRead = async () => {
+    if (selectedIds.length === 0) return;
+    await bulkMarkAsRead(selectedIds);
+    setSelectedIds([]);
+  };
+
   const handleAction = async (notif) => {
     if (!notif.isRead) {
       markAsRead(notif.id || notif._id);
     }
-
-    const data = notif.data || {};
-
-    if (notif.category === "message" || data.peerId) {
-      if (notif.sender || data.peerId) {
-        setSelectedUser(notif.sender || { _id: data.peerId });
-      }
-      onClose();
-    } else if (notif.category === "group" || data.groupId) {
-      if (data.messageId) {
-        try {
-          sessionStorage.setItem(
-            "chatty:jump-to-message",
-            String(data.messageId),
-          );
-        } catch {}
-        useGroupStore.getState().setJumpToMessageId?.(String(data.messageId));
-      }
-      selectGroup({ _id: data.groupId });
-      onClose();
-    } else if (notif.category === "story" || data.storyId) {
-      const storyStore = useStoryStore.getState();
-      if (data.storyId && storyStore.openMyStoryViewer) {
-        storyStore.openMyStoryViewer(data.storyId);
-      } else if (storyStore.openViewer) {
-        storyStore.openViewer(0, 0);
-      }
-      onClose();
-    } else if (notif.category === "call") {
-      onClose();
-    } else if (notif.category === "contact") {
-      onClose();
-    } else if (notif.category === "security") {
-      navigate("/profile");
-      onClose();
-    }
+    await navigateForNotification(notif, { navigate, onClose });
   };
 
   const getActionLabel = (notif) => {
@@ -234,6 +228,25 @@ export const NotificationCenterModal = ({ open, onClose }) => {
           </div>
 
           <div className="flex items-center gap-1.5 self-end sm:self-auto shrink-0 flex-wrap">
+            {selectedIds.length > 0 && (
+              <>
+                <button
+                  type="button"
+                  onClick={handleBulkRead}
+                  className="btn btn-xs btn-primary rounded-lg h-8 px-2.5 text-[11px]"
+                >
+                  Mark read ({selectedIds.length})
+                </button>
+                <button
+                  type="button"
+                  onClick={handleBulkDelete}
+                  className="btn btn-xs btn-error btn-outline rounded-lg h-8 px-2.5 text-[11px]"
+                >
+                  Delete selected ({selectedIds.length})
+                </button>
+              </>
+            )}
+
             {unreadCount > 0 && (
               <button
                 type="button"
@@ -348,114 +361,186 @@ export const NotificationCenterModal = ({ open, onClose }) => {
               </p>
             </div>
           ) : (
-            filteredNotifications.map((n) => {
-              const id = n.id || n._id;
-              const isUnread = !n.isRead;
-              const timeAgo = formatDistanceToNow(n.createdAt);
-
-              return (
-                <div
-                  key={id}
-                  className={`p-3.5 flex items-start gap-3.5 hover:bg-base-200/50 transition-colors group ${
-                    isUnread ? "bg-primary/5" : ""
-                  }`}
-                >
-                  {/* Sender Avatar or Icon */}
-                  <div className="relative shrink-0 mt-0.5">
-                    {n.sender?.avatar ? (
-                      <img
-                        src={n.sender.avatar}
-                        alt=""
-                        className="size-10 rounded-full object-cover border border-base-300 shadow-2xs"
-                      />
-                    ) : (
-                      <div className="size-10 rounded-2xl bg-base-200 border border-base-300 grid place-items-center shadow-2xs">
-                        {getCategoryIcon(n.category)}
-                      </div>
-                    )}
-                    {n.sender?.avatar && (
-                      <div className="absolute -bottom-1 -right-1 size-4.5 rounded-full bg-base-100 border border-base-300 grid place-items-center shadow-2xs">
-                        {getCategoryIcon(n.category)}
-                      </div>
-                    )}
+            <div>
+              {groupedNotifications.map((group) => (
+                <div key={group.label}>
+                  <div className="sticky top-0 z-10 bg-base-200/90 backdrop-blur-sm px-3.5 py-1.5 text-[10px] font-bold uppercase tracking-wider text-base-content/55 border-y border-base-300/50">
+                    {group.label}
                   </div>
+                  <div className="divide-y divide-base-300/40">
+                    {group.items.map((n) => {
+                      const id = String(n.id || n._id);
+                      const isUnread = !n.isRead;
+                      const isSelected = selectedIds.includes(id);
+                      const timeAgo = formatDistanceToNow(n.createdAt);
 
-                  {/* Body Content */}
-                  <div className="min-w-0 flex-1 space-y-1">
-                    <div className="flex items-center justify-between gap-2">
-                      <h4
-                        className={`text-xs truncate ${
-                          isUnread
-                            ? "font-bold text-base-content"
-                            : "font-semibold text-base-content/85"
-                        }`}
-                      >
-                        {n.title}
-                      </h4>
-                      <span className="text-[10px] text-base-content/45 shrink-0 tabular-nums">
-                        {timeAgo}
-                      </span>
-                    </div>
-
-                    {n.body && (
-                      <p className="text-xs text-base-content/70 leading-relaxed line-clamp-2">
-                        {n.body}
-                      </p>
-                    )}
-
-                    {/* Action Bar */}
-                    <div className="flex items-center gap-2 pt-1">
-                      <button
-                        type="button"
-                        onClick={() => handleAction(n)}
-                        className="btn btn-xs btn-primary rounded-lg gap-1 font-semibold text-[11px] h-7 px-2.5"
-                      >
-                        <span>{getActionLabel(n)}</span>
-                        <ChevronRight className="size-3" />
-                      </button>
-
-                      {n.type === "reminder_fired" && n.data?.reminderId && <><button type="button" disabled={reminderActionId === n.data.reminderId} onClick={() => void handleReminderAction(n.data.reminderId, "snooze")} className="btn btn-xs btn-ghost h-7 rounded-lg px-2 text-[11px]">Snooze 10 min</button><button type="button" disabled={reminderActionId === n.data.reminderId} onClick={() => void handleReminderAction(n.data.reminderId, "complete")} className="btn btn-xs btn-ghost h-7 rounded-lg px-2 text-[11px]">Complete</button></>}
-
-                      {isUnread ? (
-                        <button
-                          type="button"
-                          onClick={() => markAsRead(id)}
-                          className="btn btn-xs btn-ghost rounded-lg text-[11px] text-base-content/60 hover:text-base-content h-7 px-2"
+                      return (
+                        <div
+                          key={id}
+                          className={`p-3.5 flex items-start gap-3 hover:bg-base-200/50 transition-colors group ${
+                            isUnread ? "bg-primary/5" : ""
+                          }`}
                         >
-                          Mark read
-                        </button>
-                      ) : (
-                        <button
-                          type="button"
-                          onClick={() => markAsUnread(id)}
-                          className="btn btn-xs btn-ghost rounded-lg text-[11px] text-base-content/60 hover:text-base-content h-7 px-2"
-                        >
-                          Mark unread
-                        </button>
-                      )}
-                    </div>
-                  </div>
+                          <button
+                            type="button"
+                            onClick={() => toggleSelectId(id)}
+                            aria-label="Select notification"
+                            className="mt-2.5 text-base-content/40 hover:text-primary shrink-0"
+                          >
+                            {isSelected ? (
+                              <CheckSquare className="size-4 text-primary" />
+                            ) : (
+                              <Square className="size-4" />
+                            )}
+                          </button>
 
-                  {/* Controls: Unread Ring & Delete */}
-                  <div className="flex flex-col items-center gap-2 shrink-0 self-center">
-                    {isUnread && (
-                      <span
-                        className="size-2 rounded-full bg-primary"
-                        title="Unread"
-                      />
-                    )}
-                    <button
-                      type="button"
-                      onClick={() => deleteNotification(id)}
-                      title="Delete notification"
-                      className="opacity-0 group-hover:opacity-100 btn btn-ghost btn-xs btn-square text-base-content/40 hover:text-error transition-opacity rounded-lg"
-                    >
-                      <Trash2 className="size-3.5" />
-                    </button>
+                          {/* Sender Avatar or Icon */}
+                          <div className="relative shrink-0 mt-0.5">
+                            {n.sender?.avatar ? (
+                              <img
+                                src={n.sender.avatar}
+                                alt=""
+                                className="size-10 rounded-full object-cover border border-base-300 shadow-2xs"
+                              />
+                            ) : (
+                              <div className="size-10 rounded-2xl bg-base-200 border border-base-300 grid place-items-center shadow-2xs">
+                                {getCategoryIcon(n.category)}
+                              </div>
+                            )}
+                            {n.sender?.avatar && (
+                              <div className="absolute -bottom-1 -right-1 size-4.5 rounded-full bg-base-100 border border-base-300 grid place-items-center shadow-2xs">
+                                {getCategoryIcon(n.category)}
+                              </div>
+                            )}
+                          </div>
+
+                          {/* Body Content */}
+                          <div className="min-w-0 flex-1 space-y-1">
+                            <div className="flex items-center justify-between gap-2">
+                              <h4
+                                className={`text-xs truncate ${
+                                  isUnread
+                                    ? "font-bold text-base-content"
+                                    : "font-semibold text-base-content/85"
+                                }`}
+                              >
+                                {n.title}
+                              </h4>
+                              <div className="flex items-center gap-1.5 shrink-0">
+                                {n.deliveryStatus && n.deliveryStatus !== "sent" && (
+                                  <span
+                                    className={`text-[9px] font-semibold px-1.5 py-0.5 rounded uppercase ${
+                                      n.deliveryStatus === "failed" || n.deliveryStatus === "expired"
+                                        ? "bg-error/15 text-error"
+                                        : n.deliveryStatus === "delivered"
+                                          ? "bg-success/15 text-success"
+                                          : "bg-base-300 text-base-content/60"
+                                    }`}
+                                  >
+                                    {n.deliveryStatus}
+                                  </span>
+                                )}
+                                <span className="text-[10px] text-base-content/45 tabular-nums">
+                                  {timeAgo}
+                                </span>
+                              </div>
+                            </div>
+
+                            {n.body && (
+                              <p className="text-xs text-base-content/70 leading-relaxed line-clamp-2">
+                                {n.body}
+                              </p>
+                            )}
+
+                            {/* Action Bar */}
+                            <div className="flex items-center gap-2 pt-1">
+                              <button
+                                type="button"
+                                onClick={() => handleAction(n)}
+                                className="btn btn-xs btn-primary rounded-lg gap-1 font-semibold text-[11px] h-7 px-2.5"
+                              >
+                                <span>{getActionLabel(n)}</span>
+                                <ChevronRight className="size-3" />
+                              </button>
+
+                              {n.type === "reminder_fired" && n.data?.reminderId && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={reminderActionId === n.data.reminderId}
+                                    onClick={() => void handleReminderAction(n.data.reminderId, "snooze")}
+                                    className="btn btn-xs btn-ghost h-7 rounded-lg px-2 text-[11px]"
+                                  >
+                                    Snooze 10 min
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={reminderActionId === n.data.reminderId}
+                                    onClick={() => void handleReminderAction(n.data.reminderId, "complete")}
+                                    className="btn btn-xs btn-ghost h-7 rounded-lg px-2 text-[11px]"
+                                  >
+                                    Complete
+                                  </button>
+                                </>
+                              )}
+
+                              {isUnread ? (
+                                <button
+                                  type="button"
+                                  onClick={() => markAsRead(id)}
+                                  className="btn btn-xs btn-ghost rounded-lg text-[11px] text-base-content/60 hover:text-base-content h-7 px-2"
+                                >
+                                  Mark read
+                                </button>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() => markAsUnread(id)}
+                                  className="btn btn-xs btn-ghost rounded-lg text-[11px] text-base-content/60 hover:text-base-content h-7 px-2"
+                                >
+                                  Mark unread
+                                </button>
+                              )}
+                            </div>
+                          </div>
+
+                          {/* Controls: Unread Ring & Delete */}
+                          <div className="flex flex-col items-center gap-2 shrink-0 self-center">
+                            {isUnread && (
+                              <span
+                                className="size-2 rounded-full bg-primary"
+                                title="Unread"
+                              />
+                            )}
+                            <button
+                              type="button"
+                              onClick={() => deleteNotification(id)}
+                              title="Delete notification"
+                              className="opacity-0 group-hover:opacity-100 btn btn-ghost btn-xs btn-square text-base-content/40 hover:text-error transition-opacity rounded-lg"
+                            >
+                              <Trash2 className="size-3.5" />
+                            </button>
+                          </div>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
-              );
-            })
+              ))}
+
+              {hasMore && (
+                <div className="p-3 text-center border-t border-base-300/60">
+                  <button
+                    type="button"
+                    disabled={loadingMore}
+                    onClick={() => void loadMoreNotifications()}
+                    className="btn btn-xs btn-ghost text-primary font-semibold"
+                  >
+                    {loadingMore ? "Loading older..." : "Load older notifications"}
+                  </button>
+                </div>
+              )}
+            </div>
           )}
         </div>
       </ModalBody>

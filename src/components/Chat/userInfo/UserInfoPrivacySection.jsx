@@ -1,12 +1,21 @@
 import { useState, useEffect } from "react";
 import { createPortal } from "react-dom";
-import { Lock, Loader2, X, Delete } from "lucide-react";
+import { Lock, Loader2, X, Delete, ShieldCheck, AlertTriangle, Copy, Check } from "lucide-react";
 import { motion } from "framer-motion";
 import { Section } from "./UserInfoUI.jsx";
 import { useChatLockStore } from "../../../store/useChatLockStore.js";
 import { usePrivacyStore } from "../../../store/usePrivacyStore.js";
+import { useAuthStore } from "../../../store/useAuthStore.js";
 import { customToast as toast } from "../../toast/customToastService.js";
 import SecurityLockToggle from "../../common/SecurityLockToggle.jsx";
+import {
+  computeSafetyNumber,
+  verifyPeerIdentityKey,
+  markPeerVerified,
+  acceptPeerKeyChange,
+} from "../../../lib/e2ee.js";
+import { getUserPublicKeyApi } from "../../../lib/e2ee/e2ee.api.js";
+import { e2eeManager } from "../../../lib/e2ee/e2eeManager.js";
 
 export const VerifyPinModal = ({
   open,
@@ -210,6 +219,57 @@ export const UserInfoPrivacySection = ({ selectedId }) => {
       ? "active"
       : "inactive";
 
+  const authUser = useAuthStore((s) => s.authUser);
+  const myId = authUser?.id || authUser?._id;
+  const [safetyData, setSafetyData] = useState(null);
+  const [peerPubKey, setPeerPubKey] = useState(null);
+  const [peerTrust, setPeerTrust] = useState({ status: "unconfigured", changed: false, verified: false });
+  const [showSafety, setShowSafety] = useState(false);
+  const [copiedSafety, setCopiedSafety] = useState(false);
+
+  useEffect(() => {
+    let alive = true;
+    const myPub = e2eeManager.me?.publicJwk;
+    if (!selectedId || !myId || !myPub) {
+      setSafetyData(null);
+      return;
+    }
+    (async () => {
+      try {
+        const res = await getUserPublicKeyApi(selectedId);
+        const pub = res?.publicKey;
+        if (!alive || !pub) return;
+        setPeerPubKey(pub);
+        const [trust, safety] = await Promise.all([
+          verifyPeerIdentityKey(myId, selectedId, pub),
+          computeSafetyNumber(myId, myPub, selectedId, pub),
+        ]);
+        if (!alive) return;
+        setPeerTrust(trust);
+        setSafetyData(safety);
+      } catch {
+        // peer may not have configured E2EE
+      }
+    })();
+    return () => {
+      alive = false;
+    };
+  }, [selectedId, myId]);
+
+  const handleMarkVerified = async () => {
+    if (!myId || !selectedId || !peerPubKey) return;
+    await markPeerVerified(myId, selectedId, peerPubKey);
+    setPeerTrust({ status: "verified", changed: false, verified: true });
+    toast.success("Contact identity marked as verified");
+  };
+
+  const handleAcceptKeyChange = async () => {
+    if (!myId || !selectedId || !peerPubKey) return;
+    await acceptPeerKeyChange(myId, selectedId, peerPubKey);
+    setPeerTrust({ status: "pinned", changed: false, verified: false });
+    toast.info("Updated contact key accepted. Compare Safety Numbers to verify.");
+  };
+
   return (
     <>
       <Section title="Privacy & Security">
@@ -220,6 +280,95 @@ export const UserInfoPrivacySection = ({ selectedId }) => {
           onToggle={handleToggleClick}
           disabled={isSaving}
         />
+
+        {safetyData && (
+          <div className="mt-3 rounded-xl border border-base-300/80 bg-base-200/40 p-3">
+            <div className="flex items-center justify-between gap-2">
+              <div className="flex items-center gap-2 min-w-0">
+                {peerTrust.changed ? (
+                  <AlertTriangle className="size-4 text-warning shrink-0" />
+                ) : (
+                  <ShieldCheck
+                    className={`size-4 shrink-0 ${
+                      peerTrust.verified ? "text-success" : "text-primary"
+                    }`}
+                  />
+                )}
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-base-content">
+                    Safety Number Verification
+                  </p>
+                  <p className="text-[11px] text-base-content/65 truncate">
+                    {peerTrust.changed
+                      ? "Security key changed — re-verify contact"
+                      : peerTrust.verified
+                        ? "Verified end-to-end encryption identity"
+                        : "Pinned identity (compare Safety Number to verify)"}
+                  </p>
+                </div>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowSafety((v) => !v)}
+                className="btn btn-xs btn-ghost text-primary"
+              >
+                {showSafety ? "Hide" : "Verify"}
+              </button>
+            </div>
+
+            {peerTrust.changed && (
+              <div className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-warning/15 px-2.5 py-1.5 text-[11px] text-warning">
+                <span>Contact registered a new encryption key.</span>
+                <button
+                  type="button"
+                  onClick={handleAcceptKeyChange}
+                  className="font-semibold underline cursor-pointer shrink-0"
+                >
+                  Accept Key
+                </button>
+              </div>
+            )}
+
+            {showSafety && (
+              <div className="mt-2.5 space-y-2 border-t border-base-300/60 pt-2.5">
+                <div className="grid grid-cols-3 gap-1.5 rounded-lg bg-base-100 p-2 font-mono text-[11px] tracking-wider text-base-content/90">
+                  {safetyData.blocks.map((blk, i) => (
+                    <span key={i} className="text-center">
+                      {blk}
+                    </span>
+                  ))}
+                </div>
+                <div className="flex items-center justify-between gap-2">
+                  <button
+                    type="button"
+                    onClick={() => {
+                      navigator.clipboard?.writeText(safetyData.safetyNumber);
+                      setCopiedSafety(true);
+                      setTimeout(() => setCopiedSafety(false), 1800);
+                    }}
+                    className="btn btn-xs btn-ghost gap-1"
+                  >
+                    {copiedSafety ? (
+                      <Check className="size-3 text-success" />
+                    ) : (
+                      <Copy className="size-3" />
+                    )}
+                    <span>{copiedSafety ? "Copied" : "Copy Code"}</span>
+                  </button>
+                  {!peerTrust.verified && !peerTrust.changed && (
+                    <button
+                      type="button"
+                      onClick={handleMarkVerified}
+                      className="btn btn-xs btn-primary"
+                    >
+                      Mark as Verified
+                    </button>
+                  )}
+                </div>
+              </div>
+            )}
+          </div>
+        )}
       </Section>
 
       <VerifyPinModal

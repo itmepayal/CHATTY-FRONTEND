@@ -1,7 +1,14 @@
 import { create } from "zustand";
 import { customToast as toast } from "../components/toast/customToastService.js";
 import { axiosInstance } from "../lib/axios.js";
-import { encryptFor, decryptFrom, whenE2EEReady } from "../lib/e2ee.js";
+import {
+  encryptFor,
+  decryptFrom,
+  whenE2EEReady,
+  encryptMediaFile,
+  applyDecryptedMediaUrl,
+  cacheDecryptedMediaUrl,
+} from "../lib/e2ee.js";
 import {
   e2eeReady,
   e2eeErrMsg,
@@ -307,10 +314,42 @@ export const useChatStore = create((set, get) => {
     try {
       const formData = new FormData();
       formData.append("clientId", clientId);
+      let mediaPayloadResult = null;
+      let fileToUpload = msg._file || null;
 
-      if (msg.text) {
+      if (msg._file) {
+        const isReady = await e2eeReady();
+        if (!isReady) {
+          throw new Error("e2ee-not-ready");
+        }
+        const mediaKind = msg._isVoice
+          ? "voice"
+          : msg._isVideo
+            ? "video"
+            : msg._file.type?.startsWith("image/")
+              ? "image"
+              : "file";
+        mediaPayloadResult = await encryptMediaFile(msg._file, {
+          mimeType: msg._file.type || "application/octet-stream",
+          fileName: msg._file.name || "attachment",
+          duration: msg._duration || 0,
+          kind: mediaKind,
+          caption: msg.text || "",
+        });
+        fileToUpload = new File(
+          [mediaPayloadResult.encryptedBytes],
+          "encrypted-media.enc",
+          { type: "application/octet-stream" },
+        );
+      }
+
+      const plaintextToEncrypt = mediaPayloadResult
+        ? mediaPayloadResult.metadataString
+        : msg.text;
+
+      if (plaintextToEncrypt) {
         let isEncrypted = false;
-        let cipherText = msg.text;
+        let cipherText = plaintextToEncrypt;
         let cipherIv = null;
         let envelopes = [];
         let encResult = null;
@@ -318,7 +357,7 @@ export const useChatStore = create((set, get) => {
         try {
           const isReady = await e2eeReady();
           if (isReady) {
-            encResult = await encryptFor(msg.receiverId, msg.text);
+            encResult = await encryptFor(msg.receiverId, plaintextToEncrypt);
             if (encResult?.text && encResult?.iv) {
               isEncrypted = true;
               cipherText = encResult.text;
@@ -343,6 +382,15 @@ export const useChatStore = create((set, get) => {
           formData.append("text", cipherText);
           formData.append("iv", cipherIv);
           formData.append("encrypted", "true");
+          if (mediaPayloadResult) {
+            formData.append("encryptedMedia", "true");
+          }
+          if (encResult?.encryptionVersion) {
+            formData.append(
+              "encryptionVersion",
+              String(encResult.encryptionVersion),
+            );
+          }
           if (encResult?.senderDeviceId) {
             formData.append("senderDeviceId", String(encResult.senderDeviceId));
           }
@@ -356,14 +404,13 @@ export const useChatStore = create((set, get) => {
             formData.append("keyEnvelopes", JSON.stringify(envelopes));
           }
         } else {
-          formData.append("text", msg.text);
-          formData.append("encrypted", "false");
+          throw new Error("e2ee-not-ready");
         }
       } else {
         formData.append("text", "");
       }
 
-      if (msg._file) formData.append(ATTACHMENT_FIELD, msg._file);
+      if (fileToUpload) formData.append(ATTACHMENT_FIELD, fileToUpload);
 
       // reply (only a real server id, never a temp one)
       if (msg._replyId && !String(msg._replyId).startsWith("temp-")) {
@@ -407,15 +454,36 @@ export const useChatStore = create((set, get) => {
         saved?.id || saved?._id || clientId,
       );
 
+      let senderLocalUrl = null;
+      if (mediaPayloadResult && msg._file && typeof URL?.createObjectURL === "function") {
+        senderLocalUrl = URL.createObjectURL(msg._file);
+        const remoteEncUrl =
+          saved?.file?.url || saved?.image?.url || saved?.audio?.url || saved?.video?.url;
+        if (remoteEncUrl) {
+          cacheDecryptedMediaUrl(
+            remoteEncUrl,
+            mediaPayloadResult.meta.cipherSha256,
+            senderLocalUrl,
+          );
+        }
+      }
+
       set((s) => ({
         messages: s.messages
           .filter((m) => m.clientId === clientId || !sameId(m.id, saved.id))
           .map((m) =>
             m.clientId === clientId
               ? {
-                  ...saved,
+                  ...(mediaPayloadResult && senderLocalUrl
+                    ? applyDecryptedMediaUrl(
+                        saved,
+                        senderLocalUrl,
+                        mediaPayloadResult.meta,
+                      )
+                    : saved),
                   // saved.text is ciphertext -> keep the plaintext we already have
                   text: msg.text || "",
+                  encryptedMediaMeta: mediaPayloadResult?.meta || null,
                   decrypted: true,
                   decryptFailed: false,
                   cryptoState: "decrypted",
@@ -1443,6 +1511,10 @@ export const useChatStore = create((set, get) => {
         isEdited,
         editedAt,
         keyEnvelopes,
+        senderDeviceId,
+        keyVersion,
+        encryptionVersion,
+        algorithm,
       }) => {
         const target = get().messages.find((m) => sameId(m.id, messageId));
         if (!target) return;
@@ -1455,7 +1527,12 @@ export const useChatStore = create((set, get) => {
             await whenE2EEReady();
             plain = await decryptFrom(dmPeerOf(target, myId()), text, iv, {
               ...target,
+              isEdited: true,
               keyEnvelopes: keyEnvelopes || target.keyEnvelopes,
+              senderDeviceId: senderDeviceId ?? target.senderDeviceId,
+              keyVersion: keyVersion ?? target.keyVersion,
+              encryptionVersion: encryptionVersion ?? target.encryptionVersion,
+              algorithm: algorithm ?? target.algorithm,
             });
           } catch {
             if (isMine) {
@@ -1483,6 +1560,10 @@ export const useChatStore = create((set, get) => {
           encrypted: Boolean(encrypted),
           iv: iv || null,
           ...(keyEnvelopes ? { keyEnvelopes } : {}),
+          ...(senderDeviceId ? { senderDeviceId } : {}),
+          ...(keyVersion ? { keyVersion } : {}),
+          ...(encryptionVersion ? { encryptionVersion } : {}),
+          ...(algorithm ? { algorithm } : {}),
           _cipher: null,
         });
 
@@ -2009,6 +2090,7 @@ export const useChatStore = create((set, get) => {
             iv: enc.iv,
             encrypted: true,
             keyEnvelopes: enc.keyEnvelopes,
+            ...(enc.encryptionVersion ? { encryptionVersion: enc.encryptionVersion } : {}),
             ...(enc.senderDeviceId ? { senderDeviceId: enc.senderDeviceId } : {}),
             ...(enc.keyVersion ? { keyVersion: enc.keyVersion } : {}),
             ...(enc.algorithm ? { algorithm: enc.algorithm } : {}),
@@ -2038,6 +2120,12 @@ export const useChatStore = create((set, get) => {
             ...(payload.keyEnvelopes
               ? { keyEnvelopes: payload.keyEnvelopes }
               : {}),
+            ...(payload.senderDeviceId ? { senderDeviceId: payload.senderDeviceId } : {}),
+            ...(payload.keyVersion ? { keyVersion: payload.keyVersion } : {}),
+            ...(payload.encryptionVersion
+              ? { encryptionVersion: payload.encryptionVersion }
+              : {}),
+            ...(payload.algorithm ? { algorithm: payload.algorithm } : {}),
           });
           get().rehydrateReplies();
         }
@@ -2185,6 +2273,12 @@ export const useChatStore = create((set, get) => {
                 text: enc.text,
                 iv: enc.iv,
                 keyEnvelopes: enc.keyEnvelopes || [],
+                ...(enc.senderDeviceId ? { senderDeviceId: enc.senderDeviceId } : {}),
+                ...(enc.keyVersion ? { keyVersion: enc.keyVersion } : {}),
+                ...(enc.encryptionVersion
+                  ? { encryptionVersion: enc.encryptionVersion }
+                  : {}),
+                ...(enc.algorithm ? { algorithm: enc.algorithm } : {}),
               };
             }),
           );
@@ -2249,6 +2343,7 @@ export const useChatStore = create((set, get) => {
           encrypted: true,
           scheduledFor,
           keyEnvelopes: enc.keyEnvelopes,
+          ...(enc.encryptionVersion ? { encryptionVersion: enc.encryptionVersion } : {}),
           ...(enc.senderDeviceId ? { senderDeviceId: enc.senderDeviceId } : {}),
           ...(enc.keyVersion ? { keyVersion: enc.keyVersion } : {}),
           ...(enc.algorithm ? { algorithm: enc.algorithm } : {}),
@@ -2317,6 +2412,10 @@ export const useChatStore = create((set, get) => {
           payload.iv = enc.iv;
           payload.encrypted = true;
           payload.keyEnvelopes = enc.keyEnvelopes;
+          if (enc.senderDeviceId) payload.senderDeviceId = enc.senderDeviceId;
+          if (enc.keyVersion) payload.keyVersion = enc.keyVersion;
+          if (enc.encryptionVersion) payload.encryptionVersion = enc.encryptionVersion;
+          if (enc.algorithm) payload.algorithm = enc.algorithm;
         }
         if (scheduledFor) {
           payload.scheduledFor = scheduledFor;
@@ -2738,11 +2837,11 @@ export const useChatStore = create((set, get) => {
       };
       let enc = null;
 
-      const isChatEncrypted = Boolean(
-        activeThread.parentMessage.e2ee || activeThread.parentMessage.encrypted
-      );
-
-      if (peerId && text && (isChatEncrypted || (await e2eeReady()))) {
+      if (peerId && text) {
+        if (!(await e2eeReady())) {
+          toast.error("End-to-end encryption is not ready on this device.");
+          throw new Error("e2ee-not-ready");
+        }
         try {
           enc = await encryptFor(peerId, text);
           if (enc?.text && enc?.iv) {
@@ -2751,6 +2850,7 @@ export const useChatStore = create((set, get) => {
               text: enc.text,
               iv: enc.iv,
               keyEnvelopes: enc.keyEnvelopes || [],
+              ...(enc.encryptionVersion ? { encryptionVersion: enc.encryptionVersion } : {}),
               ...(enc.senderDeviceId ? { senderDeviceId: enc.senderDeviceId } : {}),
               ...(enc.keyVersion ? { keyVersion: enc.keyVersion } : {}),
               ...(enc.algorithm ? { algorithm: enc.algorithm } : {}),
@@ -2760,10 +2860,8 @@ export const useChatStore = create((set, get) => {
           }
         } catch (encErr) {
           console.error("[ChatStore] sendThreadReply encryption failed:", encErr);
-          if (isChatEncrypted) {
-            toast.error(e2eeErrMsg(encErr) || "Failed to encrypt thread reply.");
-            throw encErr;
-          }
+          toast.error(e2eeErrMsg(encErr) || "Failed to encrypt thread reply.");
+          throw encErr;
         }
       }
 

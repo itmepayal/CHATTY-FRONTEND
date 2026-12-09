@@ -97,6 +97,7 @@ import CallFeatureIcon from "../Call/common/CallFeatureIcon.jsx";
 import GroupCallBanner from "./GroupCallBanner.jsx";
 import GroupChatHeader from "./GroupChatHeader.jsx";
 import MessageComposer from "../Chat/Common/MessageComposer.jsx";
+import { useE2EE } from "../../hooks/useE2EE.js";
 import {
   ScheduleModal,
   ScheduledModal,
@@ -1741,6 +1742,16 @@ const MessageRow = memo(function MessageRow({
 
 /* onToggleInfo -> opens / closes the right-side GroupInfoPanel (from HomePage) */
 const GroupChatContainer = ({ onToggleInfo, onManage, isInfoOpen = false }) => {
+  const e2ee = useE2EE();
+  const isE2EEBlocked =
+    !e2ee.isReady &&
+    (e2ee.isLoading ||
+      e2ee.isRestoreRequired ||
+      e2ee.isStorageError ||
+      e2ee.isUnsupported ||
+      e2ee.isDeviceRevoked ||
+      e2ee.isMismatch ||
+      e2ee.isBackupMissing);
   const {
     selectedGroup,
     groups,
@@ -3560,7 +3571,14 @@ const GroupChatContainer = ({ onToggleInfo, onManage, isInfoOpen = false }) => {
             startRecording={startRecording}
             onStartVideoCamera={openVideoRecorder}
             onSubmit={handleSend}
-            disabled={isSending}
+            disabled={isSending || isE2EEBlocked}
+            disabledReason={
+              isE2EEBlocked
+                ? e2ee.isRestoreRequired
+                  ? "Restore your encryption key before sending."
+                  : "Encryption is initializing or unavailable."
+                : undefined
+            }
             enterToSend={enterToSend}
             onTyping={handleTyping}
             onStopTyping={stopTyping}

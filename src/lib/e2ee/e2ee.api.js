@@ -5,6 +5,16 @@
 
 import { axiosInstance } from "../axios.js";
 import { RESET_CONFIRM_KEYWORD } from "./e2ee.constants.js";
+import { getDeviceId } from "./e2eeDevice.js";
+
+const buildDeviceHeaders = (deviceIdOverride) => {
+  try {
+    const deviceId = deviceIdOverride || getDeviceId();
+    return deviceId ? { "X-Device-Id": deviceId } : {};
+  } catch {
+    return {};
+  }
+};
 
 /**
  * Fetches current user's E2EE registration and backup status.
@@ -26,21 +36,28 @@ export const registerE2EEKeysApi = async ({
   publicKey,
   encryptedPrivateKey,
   backupVersion = 1,
+  deviceId,
+  deviceName,
+  platform,
 }) => {
-  const res = await axiosInstance.post(
-    "/e2ee/keys",
-    {
-      publicKey: {
-        kty: "EC",
-        crv: "P-256",
-        x: publicKey.x,
-        y: publicKey.y,
-      },
-      encryptedPrivateKey,
-      backupVersion,
+  const payload = {
+    publicKey: {
+      kty: "EC",
+      crv: "P-256",
+      x: publicKey.x,
+      y: publicKey.y,
     },
-    { withCredentials: true },
-  );
+    encryptedPrivateKey,
+    backupVersion,
+  };
+  if (deviceId) payload.deviceId = deviceId;
+  if (deviceName) payload.deviceName = deviceName;
+  if (platform) payload.platform = platform;
+
+  const res = await axiosInstance.post("/e2ee/keys", payload, {
+    withCredentials: true,
+    headers: buildDeviceHeaders(deviceId),
+  });
   return res.data?.data;
 };
 
@@ -156,6 +173,7 @@ export const registerDeviceApi = async ({
   deviceId,
   publicKey,
   deviceName,
+  platform = "web",
 }) => {
   const res = await axiosInstance.post(
     "/e2ee/devices",
@@ -168,8 +186,9 @@ export const registerDeviceApi = async ({
         y: publicKey.y,
       },
       deviceName,
+      platform,
     },
-    { withCredentials: true },
+    { withCredentials: true, headers: buildDeviceHeaders(deviceId) },
   );
   return res.data?.data;
 };
@@ -183,7 +202,7 @@ export const heartbeatDeviceApi = async (deviceId) => {
     const res = await axiosInstance.post(
       "/e2ee/devices/heartbeat",
       { deviceId },
-      { withCredentials: true },
+      { withCredentials: true, headers: buildDeviceHeaders(deviceId) },
     );
     return res.data?.data;
   } catch {
@@ -197,6 +216,7 @@ export const heartbeatDeviceApi = async (deviceId) => {
 export const getRegisteredDevicesApi = async () => {
   const res = await axiosInstance.get("/e2ee/devices", {
     withCredentials: true,
+    headers: buildDeviceHeaders(),
   });
   return res.data?.data?.devices || [];
 };
@@ -206,9 +226,24 @@ export const getRegisteredDevicesApi = async () => {
  * @param {string} deviceId
  */
 export const revokeDeviceApi = async (deviceId) => {
-  const res = await axiosInstance.delete(`/e2ee/devices/${deviceId}`, {
+  const res = await axiosInstance.delete(`/e2ee/devices/${encodeURIComponent(deviceId)}`, {
     withCredentials: true,
+    headers: buildDeviceHeaders(),
   });
+  return res.data?.data;
+};
+
+/**
+ * Renames an active registered device.
+ * @param {string} deviceId
+ * @param {string} deviceName
+ */
+export const renameDeviceApi = async (deviceId, deviceName) => {
+  const res = await axiosInstance.patch(
+    `/e2ee/devices/${encodeURIComponent(deviceId)}`,
+    { deviceName: String(deviceName || "").trim() },
+    { withCredentials: true, headers: buildDeviceHeaders(deviceId) },
+  );
   return res.data?.data;
 };
 
@@ -233,7 +268,7 @@ export const rotateDeviceApi = async ({
       },
       deviceName,
     },
-    { withCredentials: true },
+    { withCredentials: true, headers: buildDeviceHeaders(deviceId) },
   );
   return res.data?.data;
 };
@@ -344,6 +379,151 @@ export const cancelDeviceLinkApi = async (linkSessionId) => {
   const res = await axiosInstance.delete(
     `/e2ee/devices/link/${encodeURIComponent(linkSessionId)}`,
     { withCredentials: true },
+  );
+  return res.data?.data;
+};
+
+// =========================================================================
+// V2 ONE-TAP DEVICE LINKING & TRUSTED DEVICE APIs (/api/v1/devices)
+// =========================================================================
+
+/**
+ * Creates a v2 device-link approval request for a newly logged-in device.
+ */
+export const createDeviceLinkRequestApi = async ({
+  deviceId,
+  newDevicePublicKey,
+  deviceName,
+  platform = "web",
+  userAgent,
+}) => {
+  const resolvedDeviceId = deviceId || getDeviceId();
+  const res = await axiosInstance.post(
+    "/devices/link-request",
+    {
+      deviceId: resolvedDeviceId,
+      newDevicePublicKey: {
+        kty: "EC",
+        crv: "P-256",
+        x: newDevicePublicKey.x,
+        y: newDevicePublicKey.y,
+      },
+      deviceName,
+      platform,
+      userAgent:
+        userAgent ?? (typeof navigator !== "undefined" ? navigator.userAgent : ""),
+    },
+    {
+      withCredentials: true,
+      headers: buildDeviceHeaders(resolvedDeviceId),
+    },
+  );
+  return res.data?.data;
+};
+
+/**
+ * Fetches pending device-link requests (for trusted devices only).
+ */
+export const getPendingDeviceLinkRequestsApi = async (deviceId) => {
+  const res = await axiosInstance.get("/devices/link-request/pending", {
+    withCredentials: true,
+    headers: buildDeviceHeaders(deviceId),
+  });
+  return res.data?.data?.requests || [];
+};
+
+/**
+ * Polls status and encrypted payload for a device-link request (requesting device only).
+ */
+export const getDeviceLinkRequestStatusApi = async (requestId, deviceId) => {
+  const res = await axiosInstance.get(
+    `/devices/link-request/${encodeURIComponent(requestId)}`,
+    {
+      withCredentials: true,
+      headers: buildDeviceHeaders(deviceId),
+    },
+  );
+  return res.data?.data;
+};
+
+/**
+ * Approves a pending device-link request with encrypted key material.
+ */
+export const approveDeviceLinkRequestApi = async (
+  requestId,
+  { approverDeviceId, encryptedPayload },
+) => {
+  const resolvedApproverId = approverDeviceId || getDeviceId();
+  const res = await axiosInstance.post(
+    `/devices/link-request/${encodeURIComponent(requestId)}/approve`,
+    {
+      approverDeviceId: resolvedApproverId,
+      encryptedPayload,
+    },
+    {
+      withCredentials: true,
+      headers: buildDeviceHeaders(resolvedApproverId),
+    },
+  );
+  return res.data?.data;
+};
+
+/**
+ * Denies a pending device-link request and revokes the requesting session.
+ */
+export const denyDeviceLinkRequestApi = async (
+  requestId,
+  { approverDeviceId } = {},
+) => {
+  const resolvedApproverId = approverDeviceId || getDeviceId();
+  const res = await axiosInstance.post(
+    `/devices/link-request/${encodeURIComponent(requestId)}/deny`,
+    {
+      approverDeviceId: resolvedApproverId,
+    },
+    {
+      withCredentials: true,
+      headers: buildDeviceHeaders(resolvedApproverId),
+    },
+  );
+  return res.data?.data;
+};
+
+/**
+ * Cancels the requesting device's own pending device-link request.
+ */
+export const cancelDeviceLinkRequestApi = async (requestId, deviceId) => {
+  const res = await axiosInstance.delete(
+    `/devices/link-request/${encodeURIComponent(requestId)}`,
+    {
+      withCredentials: true,
+      headers: buildDeviceHeaders(deviceId),
+    },
+  );
+  return res.data?.data;
+};
+
+/**
+ * Lists active trusted devices for the current user (/devices).
+ */
+export const getTrustedDevicesApi = async (deviceId) => {
+  const res = await axiosInstance.get("/devices", {
+    withCredentials: true,
+    headers: buildDeviceHeaders(deviceId),
+  });
+  return res.data?.data?.devices || [];
+};
+
+/**
+ * Removes/revokes a device by record ID or deviceId (/devices/:id).
+ */
+export const removeTrustedDeviceApi = async (idOrDeviceId, callerDeviceId) => {
+  const res = await axiosInstance.delete(
+    `/devices/${encodeURIComponent(idOrDeviceId)}`,
+    {
+      withCredentials: true,
+      headers: buildDeviceHeaders(callerDeviceId),
+    },
   );
   return res.data?.data;
 };

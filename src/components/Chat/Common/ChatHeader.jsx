@@ -1,4 +1,4 @@
-import { useEffect, useState, useMemo, useRef } from "react";
+import { useEffect, useState, useRef } from "react";
 import { AnimatePresence, MotionConfig, motion } from "framer-motion";
 import {
   Archive,
@@ -12,6 +12,7 @@ import {
   MapPin,
   Phone,
   Search,
+  Star,
   Timer,
   Video,
   X,
@@ -80,6 +81,8 @@ export const ChatHeader = ({
 }) => {
   const { selectedUser, setSelectedUser, typingFrom } = useChatStore();
   const hiddenUsers = useAuthStore((st) => st.hiddenUsers);
+  const authUser = useAuthStore((st) => st.authUser);
+  const toggleFavorite = useAuthStore((st) => st.toggleFavorite);
   const myStatusVisible = usePrivacyStore((st) => st.privacy.showOnlineStatus);
   const contacts = useContactStore((st) => st.contacts);
 
@@ -156,6 +159,8 @@ export const ChatHeader = ({
   if (!selectedUser) return null;
 
   const uid = String(selectedUser.id);
+  const favoriteIds = (authUser?.favorites || []).map((x) => String(x?._id || x?.id || x));
+  const isFavorite = favoriteIds.includes(uid);
   const isPhotoRestricted = Boolean(selectedUser.isPhotoRestricted);
   const rawAvatar =
     typeof selectedUser.avatar === "string"
@@ -197,6 +202,12 @@ export const ChatHeader = ({
           label: "Contact info",
           icon: Info,
           onClick: onToggleInfo,
+        },
+        {
+          id: "favorite",
+          label: isFavorite ? "Remove from Favorites" : "Add to Favorites",
+          icon: Star,
+          onClick: () => void toggleFavorite(uid, isFavorite),
         },
         setSearchOpen && {
           id: "search",

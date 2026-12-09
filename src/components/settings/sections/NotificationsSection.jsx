@@ -45,6 +45,7 @@ import {
   showDesktopNotification,
   triggerVibration,
 } from "../../../services/notificationService";
+import { ensureWebPushSubscribed } from "../../../services/pushSubscriptionManager";
 
 const DAYS_OF_WEEK = [
   { label: "Sun", value: 0 },
@@ -146,6 +147,7 @@ export default function NotificationsSection() {
 
       if (result === "granted") {
         await updateSetting("desktopNotifications", true);
+        void ensureWebPushSubscribed({ requestPermissionIfNeeded: false, forceRefresh: true });
         customToast.success("Desktop notifications enabled!");
       } else if (result === "denied") {
         customToast.error(
@@ -159,6 +161,7 @@ export default function NotificationsSection() {
 
     if (currentPerm === "granted") {
       await updateSetting("desktopNotifications", true);
+      void ensureWebPushSubscribed({ requestPermissionIfNeeded: false, forceRefresh: true });
     }
   };
 

@@ -5,6 +5,9 @@ import {
   encryptFor,
   encryptGroupText,
   decryptGroupText,
+  encryptMediaFile,
+  applyDecryptedMediaUrl,
+  cacheDecryptedMediaUrl,
   loadGroupKeys,
   wrapGroupKey,
   cacheGroupKeyRaw,
@@ -549,6 +552,9 @@ export const useGroupStore = create((set, get) => ({
         sessionStorage.setItem("chatty:active-group-id", String(gid));
         sessionStorage.removeItem("chatty:active-dm-id");
       }
+      const socket = useAuthStore.getState().socket;
+      socket?.emit?.("chat:close");
+      socket?.emit?.("group:open", String(gid));
     } catch {}
 
     set({
@@ -580,6 +586,7 @@ export const useGroupStore = create((set, get) => ({
       if (typeof sessionStorage !== "undefined") {
         sessionStorage.removeItem("chatty:active-group-id");
       }
+      useAuthStore.getState().socket?.emit?.("group:close");
     } catch {}
     get().emitTyping(false);
     set({
@@ -765,11 +772,41 @@ export const useGroupStore = create((set, get) => ({
       const fd = new FormData();
       if (msg.isViewOnce || msg._isViewOnce) fd.append("isViewOnce", "true");
 
-      if (msg.text) {
+      let mediaPayloadResult = null;
+      let fileToUpload = msg._file || null;
+
+      if (msg._file) {
+        if (!(await e2eeReady())) throw new Error("e2ee-not-ready");
+        const mediaKind = msg._isVoice
+          ? "voice"
+          : msg._isVideo
+            ? "video"
+            : msg._file.type?.startsWith("image/")
+              ? "image"
+              : "file";
+        mediaPayloadResult = await encryptMediaFile(msg._file, {
+          mimeType: msg._file.type || "application/octet-stream",
+          fileName: msg._file.name || "attachment",
+          duration: msg._duration || 0,
+          kind: mediaKind,
+          caption: msg.text || "",
+        });
+        fileToUpload = new File(
+          [mediaPayloadResult.encryptedBytes],
+          "encrypted-media.enc",
+          { type: "application/octet-stream" },
+        );
+      }
+
+      const plaintextToEncrypt = mediaPayloadResult
+        ? mediaPayloadResult.metadataString
+        : msg.text;
+
+      if (plaintextToEncrypt) {
         if (!(await e2eeReady())) throw new Error("e2ee-not-ready");
         let enc;
         try {
-          enc = await encryptGroupText(msg.groupId, msg.text);
+          enc = await encryptGroupText(msg.groupId, plaintextToEncrypt);
         } catch (e) {
           // group has no key yet / keys not loaded -> try once to fix, then retry
           if (
@@ -777,7 +814,7 @@ export const useGroupStore = create((set, get) => ({
             e?.message === "no-group-key"
           ) {
             await get().prepareGroupKeys(msg.groupId);
-            enc = await encryptGroupText(msg.groupId, msg.text);
+            enc = await encryptGroupText(msg.groupId, plaintextToEncrypt);
           } else {
             throw e;
           }
@@ -786,10 +823,18 @@ export const useGroupStore = create((set, get) => ({
         fd.append("iv", enc.iv);
         fd.append("keyVersion", String(enc.keyVersion));
         fd.append("encrypted", "true");
+        if (mediaPayloadResult) fd.append("encryptedMedia", "true");
+        if (enc.encryptionVersion) {
+          fd.append("encryptionVersion", String(enc.encryptionVersion));
+        }
+        if (enc.algorithm) fd.append("algorithm", String(enc.algorithm));
+        if (enc.senderDeviceId) {
+          fd.append("senderDeviceId", String(enc.senderDeviceId));
+        }
       }
 
       // The router accepts ONE field name ("image") for every attachment type.
-      if (msg._file) fd.append("image", msg._file);
+      if (fileToUpload) fd.append("image", fileToUpload);
       if (msg._isVoice) {
         fd.append("isVoice", "true");
         fd.append("duration", String(msg._duration));
@@ -823,10 +868,27 @@ export const useGroupStore = create((set, get) => ({
       // Play subtle confirmation ding for successfully sent message
       soundService.playOutgoingMessageSound(saved?.id || saved?._id || clientId);
 
+      let senderLocalUrl = null;
+      if (mediaPayloadResult && msg._file && typeof URL?.createObjectURL === "function") {
+        senderLocalUrl = URL.createObjectURL(msg._file);
+        const remoteEncUrl =
+          saved?.file?.url || saved?.image?.url || saved?.audio?.url || saved?.video?.url;
+        if (remoteEncUrl) {
+          cacheDecryptedMediaUrl(
+            remoteEncUrl,
+            mediaPayloadResult.meta.cipherSha256,
+            senderLocalUrl,
+          );
+        }
+      }
+
       // saved.text is ciphertext -> keep the plaintext we already have
       get().receiveMessage({
-        ...saved,
+        ...(mediaPayloadResult && senderLocalUrl
+          ? applyDecryptedMediaUrl(saved, senderLocalUrl, mediaPayloadResult.meta)
+          : saved),
         text: msg.text || "",
+        encryptedMediaMeta: mediaPayloadResult?.meta || null,
         decrypted: true,
         decryptFailed: false,
       });
@@ -872,6 +934,9 @@ export const useGroupStore = create((set, get) => ({
           text: enc.text,
           iv: enc.iv,
           keyVersion: enc.keyVersion,
+          ...(enc.encryptionVersion ? { encryptionVersion: enc.encryptionVersion } : {}),
+          ...(enc.algorithm ? { algorithm: enc.algorithm } : {}),
+          ...(enc.senderDeviceId ? { senderDeviceId: enc.senderDeviceId } : {}),
           encrypted: true,
           ...(Array.isArray(mentions) ? { mentions: JSON.stringify(mentions) } : {}),
         };
@@ -1242,6 +1307,9 @@ export const useGroupStore = create((set, get) => ({
           text: enc.text,
           iv: enc.iv,
           keyVersion: enc.keyVersion,
+          ...(enc.encryptionVersion ? { encryptionVersion: enc.encryptionVersion } : {}),
+          ...(enc.algorithm ? { algorithm: enc.algorithm } : {}),
+          ...(enc.senderDeviceId ? { senderDeviceId: enc.senderDeviceId } : {}),
           encrypted: true,
           e2ee: true,
         };
@@ -1392,40 +1460,27 @@ export const useGroupStore = create((set, get) => ({
       const text = message.text || "";
       let anySent = false;
 
-      // 1. Send to groups
+      // 1. Send to groups (fail closed if E2EE fails; never downgrade to plaintext)
       for (const gid of targetGroupIds) {
-        let encPayload = {};
-        if (text) {
-          try {
-            const enc = await encryptGroupText(gid, text);
-            encPayload = {
-              text: enc.text,
-              iv: enc.iv,
-              keyVersion: String(enc.keyVersion),
-              encrypted: "true",
-            };
-          } catch {
-            await get().prepareGroupKeys(gid).catch(() => 0);
-            const enc = await encryptGroupText(gid, text).catch(() => null);
-            if (enc) {
-              encPayload = {
-                text: enc.text,
-                iv: enc.iv,
-                keyVersion: String(enc.keyVersion),
-                encrypted: "true",
-              };
-            }
-          }
+        if (!text) continue;
+        if (!(await e2eeReady())) throw new Error("e2ee-not-ready");
+        let enc = null;
+        try {
+          enc = await encryptGroupText(gid, text);
+        } catch {
+          await get().prepareGroupKeys(gid).catch(() => 0);
+          enc = await encryptGroupText(gid, text);
         }
         const fd = new FormData();
-        if (encPayload.text) {
-          fd.append("text", encPayload.text);
-          fd.append("iv", encPayload.iv);
-          fd.append("keyVersion", encPayload.keyVersion);
-          fd.append("encrypted", "true");
-        } else if (text) {
-          fd.append("text", text);
+        fd.append("text", enc.text);
+        fd.append("iv", enc.iv);
+        fd.append("keyVersion", String(enc.keyVersion));
+        if (enc.encryptionVersion) {
+          fd.append("encryptionVersion", String(enc.encryptionVersion));
         }
+        if (enc.algorithm) fd.append("algorithm", String(enc.algorithm));
+        if (enc.senderDeviceId) fd.append("senderDeviceId", String(enc.senderDeviceId));
+        fd.append("encrypted", "true");
         fd.append("isForwarded", "true");
         fd.append("clientId", newClientId());
 
@@ -1433,21 +1488,23 @@ export const useGroupStore = create((set, get) => ({
         anySent = true;
       }
 
-      // 2. Send to 1:1 user targets
+      // 2. Send to 1:1 user targets (fail closed; never downgrade to plaintext)
       for (const uid of targetUserIds) {
-        let payload = { isForwarded: true, clientId: newClientId() };
-        if (text) {
-          try {
-            const enc = await encryptFor(uid, text);
-            payload.text = enc.text;
-            payload.iv = enc.iv;
-            payload.keyEnvelopes = enc.keyEnvelopes;
-            payload.encrypted = true;
-          } catch {
-            payload.text = text;
-            payload.encrypted = false;
-          }
-        }
+        if (!text) continue;
+        if (!(await e2eeReady())) throw new Error("e2ee-not-ready");
+        const enc = await encryptFor(uid, text);
+        const payload = {
+          isForwarded: true,
+          clientId: newClientId(),
+          text: enc.text,
+          iv: enc.iv,
+          keyEnvelopes: enc.keyEnvelopes,
+          encrypted: true,
+          ...(enc.encryptionVersion ? { encryptionVersion: enc.encryptionVersion } : {}),
+          ...(enc.senderDeviceId ? { senderDeviceId: enc.senderDeviceId } : {}),
+          ...(enc.keyVersion ? { keyVersion: enc.keyVersion } : {}),
+          ...(enc.algorithm ? { algorithm: enc.algorithm } : {}),
+        };
         await axiosInstance.post(`/messages/send/${uid}`, payload);
         anySent = true;
       }
@@ -1607,6 +1664,9 @@ export const useGroupStore = create((set, get) => ({
         text: enc.text,
         iv: enc.iv,
         groupKeyVersion: enc.keyVersion,
+        ...(enc.encryptionVersion ? { encryptionVersion: enc.encryptionVersion } : {}),
+        ...(enc.algorithm ? { algorithm: enc.algorithm } : {}),
+        ...(enc.senderDeviceId ? { senderDeviceId: enc.senderDeviceId } : {}),
         encrypted: true,
         e2ee: true,
         scheduledFor,
@@ -1639,6 +1699,10 @@ export const useGroupStore = create((set, get) => ({
                 it.groupKeyVersion,
                 it.text,
                 it.iv,
+                {
+                  ...it,
+                  senderId: it.senderId || myId(),
+                },
               );
               return { ...it, id: it._id || it.id, text, decrypted: true };
             }
@@ -1681,6 +1745,9 @@ export const useGroupStore = create((set, get) => ({
         payload.text = enc.text;
         payload.iv = enc.iv;
         payload.groupKeyVersion = enc.keyVersion;
+        if (enc.encryptionVersion) payload.encryptionVersion = enc.encryptionVersion;
+        if (enc.algorithm) payload.algorithm = enc.algorithm;
+        if (enc.senderDeviceId) payload.senderDeviceId = enc.senderDeviceId;
         payload.encrypted = true;
         payload.e2ee = true;
       }
@@ -2097,9 +2164,10 @@ export const useGroupStore = create((set, get) => ({
           try {
             decryptedText = await decryptGroupText(
               msg.groupId,
+              msg.keyVersion,
               msg.text,
               msg.iv,
-              msg.keyVersion,
+              msg,
             );
             isDecrypted = true;
           } catch {

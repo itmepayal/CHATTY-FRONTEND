@@ -4,6 +4,11 @@ import {
   getUserPublicKeyApi,
   heartbeatDeviceApi,
 } from "./e2ee.api.js";
+import {
+  getTrustedPeerIdentity,
+  saveTrustedPeerIdentity,
+} from "./e2eeKeyStore.js";
+import { publicKeysMatch } from "./e2eeBackup.crypto.js";
 
 const DEVICE_ID_KEY = "chatty_e2ee_device_id";
 const DEVICE_CACHE_TTL_MS = 20_000;
@@ -104,10 +109,10 @@ export const getDeviceName = () => {
 
     let os = "Device";
     if (ua.includes("Windows")) os = "Windows";
-    else if (ua.includes("Mac")) os = "Mac";
-    else if (ua.includes("Linux")) os = "Linux";
     else if (ua.includes("Android")) os = "Android";
     else if (ua.includes("iPhone") || ua.includes("iPad")) os = "iOS";
+    else if (ua.includes("Mac")) os = "Mac";
+    else if (ua.includes("Linux")) os = "Linux";
 
     return `${browser} on ${os}`;
   } catch {
@@ -278,4 +283,109 @@ export const computeKeyFingerprint = async (publicJwk) => {
     );
     return "";
   }
+};
+
+export const computeSafetyNumber = async (
+  myUserId,
+  myPublicJwk,
+  peerUserId,
+  peerPublicJwk,
+) => {
+  if (
+    !myUserId ||
+    !peerUserId ||
+    !myPublicJwk?.x ||
+    !myPublicJwk?.y ||
+    !peerPublicJwk?.x ||
+    !peerPublicJwk?.y
+  ) {
+    return null;
+  }
+
+  const pair = [
+    { userId: String(myUserId), publicJwk: myPublicJwk },
+    { userId: String(peerUserId), publicJwk: peerPublicJwk },
+  ].sort((a, b) => (a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0));
+
+  const enc = new TextEncoder();
+  const raw = enc.encode(
+    `chatty-safety-v2|${pair[0].userId}|${pair[0].publicJwk.x}|${pair[0].publicJwk.y}|${pair[1].userId}|${pair[1].publicJwk.x}|${pair[1].publicJwk.y}`,
+  );
+
+  let h = new Uint8Array(await crypto.subtle.digest("SHA-256", raw));
+  for (let i = 1; i < 64; i++) {
+    const combined = new Uint8Array(h.length + raw.length);
+    combined.set(h, 0);
+    combined.set(raw, h.length);
+    h = new Uint8Array(await crypto.subtle.digest("SHA-256", combined));
+  }
+  const h2 = new Uint8Array(await crypto.subtle.digest("SHA-256", h));
+  const buf = new Uint8Array(64);
+  buf.set(h, 0);
+  buf.set(h2, 32);
+
+  const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
+  const blocks = [];
+  for (let i = 0; i < 12; i++) {
+    const n = dv.getUint32(i * 4, false) % 100000;
+    blocks.push(String(n).padStart(5, "0"));
+  }
+
+  const fp0 = (await computeKeyFingerprint(pair[0].publicJwk)).replace(/\s+/g, "");
+  const fp1 = (await computeKeyFingerprint(pair[1].publicJwk)).replace(/\s+/g, "");
+
+  return {
+    safetyNumber: blocks.join(" "),
+    blocks,
+    qrPayload: `chatty-safety-v2:${pair[0].userId}:${fp0}:${pair[1].userId}:${fp1}`,
+  };
+};
+
+export const verifyPeerIdentityKey = async (
+  ownerUserId,
+  peerUserId,
+  currentPublicJwk,
+) => {
+  if (!ownerUserId || !peerUserId || !currentPublicJwk?.x || !currentPublicJwk?.y) {
+    return { status: "unconfigured", changed: false, verified: false };
+  }
+  const existing = await getTrustedPeerIdentity(ownerUserId, peerUserId);
+  if (!existing?.publicJwk) {
+    await saveTrustedPeerIdentity(ownerUserId, peerUserId, {
+      publicJwk: currentPublicJwk,
+      verified: false,
+    });
+    return { status: "pinned", changed: false, verified: false };
+  }
+  if (publicKeysMatch(existing.publicJwk, currentPublicJwk)) {
+    return {
+      status: existing.verified ? "verified" : "pinned",
+      changed: false,
+      verified: Boolean(existing.verified),
+    };
+  }
+  return {
+    status: "key_changed",
+    changed: true,
+    verified: false,
+    previousKey: existing.publicJwk,
+    currentKey: currentPublicJwk,
+  };
+};
+
+export const markPeerVerified = async (ownerUserId, peerUserId, publicJwk) => {
+  if (!ownerUserId || !peerUserId || !publicJwk?.x || !publicJwk?.y) return null;
+  return saveTrustedPeerIdentity(ownerUserId, peerUserId, {
+    publicJwk,
+    verified: true,
+    verifiedAt: new Date().toISOString(),
+  });
+};
+
+export const acceptPeerKeyChange = async (ownerUserId, peerUserId, newPublicJwk) => {
+  if (!ownerUserId || !peerUserId || !newPublicJwk?.x || !newPublicJwk?.y) return null;
+  return saveTrustedPeerIdentity(ownerUserId, peerUserId, {
+    publicJwk: newPublicJwk,
+    verified: false,
+  });
 };

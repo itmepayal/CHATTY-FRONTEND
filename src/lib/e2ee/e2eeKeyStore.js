@@ -43,7 +43,7 @@ const getDatabase = () => {
 
   dbInstancePromise = new Promise((resolve, reject) => {
     try {
-      const request = indexedDB.open(STORAGE_CONFIG.DB_NAME, 2);
+      const request = indexedDB.open(STORAGE_CONFIG.DB_NAME, 4);
 
       request.onupgradeneeded = (event) => {
         const db = event.target.result;
@@ -55,6 +55,24 @@ const getDatabase = () => {
           !db.objectStoreNames.contains(STORAGE_CONFIG.VAULT_STORE_NAME)
         ) {
           db.createObjectStore(STORAGE_CONFIG.VAULT_STORE_NAME);
+        }
+        if (
+          STORAGE_CONFIG.TRUSTED_PEERS_STORE_NAME &&
+          !db.objectStoreNames.contains(STORAGE_CONFIG.TRUSTED_PEERS_STORE_NAME)
+        ) {
+          db.createObjectStore(STORAGE_CONFIG.TRUSTED_PEERS_STORE_NAME);
+        }
+        if (
+          STORAGE_CONFIG.WRAPPING_KEY_STORE_NAME &&
+          !db.objectStoreNames.contains(STORAGE_CONFIG.WRAPPING_KEY_STORE_NAME)
+        ) {
+          db.createObjectStore(STORAGE_CONFIG.WRAPPING_KEY_STORE_NAME);
+        }
+        if (
+          STORAGE_CONFIG.MLS_STATE_STORE_NAME &&
+          !db.objectStoreNames.contains(STORAGE_CONFIG.MLS_STATE_STORE_NAME)
+        ) {
+          db.createObjectStore(STORAGE_CONFIG.MLS_STATE_STORE_NAME);
         }
       };
 
@@ -446,22 +464,123 @@ export const deleteKeyRecord = async (userId) => {
   }
 };
 
+const PENDING_LINK_PREFIX = "pending_link_";
+
+export const savePendingLinkSession = async (
+  userId,
+  { requestId, privateKey, publicJwk, expiresAt },
+) => {
+  if (!userId || !requestId || !privateKey || !publicJwk) return null;
+  const uid = String(userId);
+  const record = {
+    userId: uid,
+    requestId: String(requestId),
+    privateKey,
+    publicJwk: {
+      kty: "EC",
+      crv: "P-256",
+      x: publicJwk.x,
+      y: publicJwk.y,
+    },
+    expiresAt: expiresAt || null,
+    updatedAt: new Date().toISOString(),
+  };
+  if (!isIndexedDBSupported()) return record;
+  try {
+    const db = await getDatabase();
+    if (!db.objectStoreNames.contains(STORAGE_CONFIG.WRAPPING_KEY_STORE_NAME)) {
+      return record;
+    }
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(
+        STORAGE_CONFIG.WRAPPING_KEY_STORE_NAME,
+        "readwrite",
+      );
+      tx.objectStore(STORAGE_CONFIG.WRAPPING_KEY_STORE_NAME).put(
+        record,
+        `${PENDING_LINK_PREFIX}${uid}`,
+      );
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+      tx.onabort = () => reject(new Error("Pending link transaction aborted."));
+    });
+  } catch (err) {
+    console.warn("[E2EE KeyStore] Failed to save pending link session:", err?.message);
+  }
+  return record;
+};
+
+export const getPendingLinkSession = async (userId) => {
+  if (!userId || !isIndexedDBSupported()) return null;
+  const uid = String(userId);
+  try {
+    const db = await getDatabase();
+    if (!db.objectStoreNames.contains(STORAGE_CONFIG.WRAPPING_KEY_STORE_NAME)) {
+      return null;
+    }
+    return await new Promise((resolve, reject) => {
+      const tx = db.transaction(
+        STORAGE_CONFIG.WRAPPING_KEY_STORE_NAME,
+        "readonly",
+      );
+      const req = tx
+        .objectStore(STORAGE_CONFIG.WRAPPING_KEY_STORE_NAME)
+        .get(`${PENDING_LINK_PREFIX}${uid}`);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+  } catch {
+    return null;
+  }
+};
+
+export const deletePendingLinkSession = async (userId) => {
+  if (!userId || !isIndexedDBSupported()) return;
+  const uid = String(userId);
+  try {
+    const db = await getDatabase();
+    if (!db.objectStoreNames.contains(STORAGE_CONFIG.WRAPPING_KEY_STORE_NAME)) {
+      return;
+    }
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(
+        STORAGE_CONFIG.WRAPPING_KEY_STORE_NAME,
+        "readwrite",
+      );
+      tx.objectStore(STORAGE_CONFIG.WRAPPING_KEY_STORE_NAME).delete(
+        `${PENDING_LINK_PREFIX}${uid}`,
+      );
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // ignore
+  }
+};
+
 /**
  * Clears all key records across all accounts.
  */
 export const clearAllKeys = async () => {
+  memoryTrustedPeers.clear();
   try {
     const db = await getDatabase();
     await new Promise((resolve, reject) => {
-      const tx = db.transaction(
-        [STORAGE_CONFIG.STORE_NAME, STORAGE_CONFIG.VAULT_STORE_NAME].filter(
-          (name) => db.objectStoreNames.contains(name),
-        ),
-        "readwrite",
-      );
+      const storeNames = [
+        STORAGE_CONFIG.STORE_NAME,
+        STORAGE_CONFIG.VAULT_STORE_NAME,
+        STORAGE_CONFIG.TRUSTED_PEERS_STORE_NAME,
+      ].filter((name) => name && db.objectStoreNames.contains(name));
+      const tx = db.transaction(storeNames, "readwrite");
       tx.objectStore(STORAGE_CONFIG.STORE_NAME).clear();
       if (db.objectStoreNames.contains(STORAGE_CONFIG.VAULT_STORE_NAME)) {
         tx.objectStore(STORAGE_CONFIG.VAULT_STORE_NAME).clear();
+      }
+      if (
+        STORAGE_CONFIG.TRUSTED_PEERS_STORE_NAME &&
+        db.objectStoreNames.contains(STORAGE_CONFIG.TRUSTED_PEERS_STORE_NAME)
+      ) {
+        tx.objectStore(STORAGE_CONFIG.TRUSTED_PEERS_STORE_NAME).clear();
       }
       tx.oncomplete = () => resolve();
       tx.onerror = () => reject(tx.error);
@@ -469,6 +588,93 @@ export const clearAllKeys = async () => {
   } catch (err) {
     console.warn("[E2EE KeyStore] Failed to clear all keys:", err);
   }
+};
+
+/* ------------------------------------------------------------------ */
+/*  Trusted Peer Identity Pinning (TOFU & Key-Change Detection)       */
+/* ------------------------------------------------------------------ */
+
+const memoryTrustedPeers = new Map();
+
+export const clearTrustedPeerCache = () => {
+  memoryTrustedPeers.clear();
+};
+
+export const getTrustedPeerIdentity = async (ownerUserId, peerUserId) => {
+  if (!ownerUserId || !peerUserId) return null;
+  const key = `${String(ownerUserId)}:${String(peerUserId)}`;
+  if (memoryTrustedPeers.has(key)) {
+    return memoryTrustedPeers.get(key);
+  }
+  if (!isIndexedDBSupported()) return null;
+  try {
+    const db = await getDatabase();
+    if (
+      !STORAGE_CONFIG.TRUSTED_PEERS_STORE_NAME ||
+      !db.objectStoreNames.contains(STORAGE_CONFIG.TRUSTED_PEERS_STORE_NAME)
+    ) {
+      return null;
+    }
+    const record = await new Promise((resolve, reject) => {
+      const tx = db.transaction(
+        STORAGE_CONFIG.TRUSTED_PEERS_STORE_NAME,
+        "readonly",
+      );
+      const req = tx.objectStore(STORAGE_CONFIG.TRUSTED_PEERS_STORE_NAME).get(key);
+      req.onsuccess = () => resolve(req.result || null);
+      req.onerror = () => reject(req.error);
+    });
+    if (record) memoryTrustedPeers.set(key, record);
+    return record;
+  } catch {
+    return null;
+  }
+};
+
+export const saveTrustedPeerIdentity = async (
+  ownerUserId,
+  peerUserId,
+  record,
+) => {
+  if (!ownerUserId || !peerUserId || !record?.publicJwk) return null;
+  const key = `${String(ownerUserId)}:${String(peerUserId)}`;
+  const normalized = {
+    ownerUserId: String(ownerUserId),
+    peerUserId: String(peerUserId),
+    publicJwk: {
+      kty: "EC",
+      crv: "P-256",
+      x: record.publicJwk.x,
+      y: record.publicJwk.y,
+    },
+    verified: Boolean(record.verified),
+    verifiedAt: record.verified ? record.verifiedAt || new Date().toISOString() : null,
+    pinnedAt: record.pinnedAt || new Date().toISOString(),
+    updatedAt: new Date().toISOString(),
+  };
+  memoryTrustedPeers.set(key, normalized);
+  if (!isIndexedDBSupported()) return normalized;
+  try {
+    const db = await getDatabase();
+    if (
+      !STORAGE_CONFIG.TRUSTED_PEERS_STORE_NAME ||
+      !db.objectStoreNames.contains(STORAGE_CONFIG.TRUSTED_PEERS_STORE_NAME)
+    ) {
+      return normalized;
+    }
+    await new Promise((resolve, reject) => {
+      const tx = db.transaction(
+        STORAGE_CONFIG.TRUSTED_PEERS_STORE_NAME,
+        "readwrite",
+      );
+      tx.objectStore(STORAGE_CONFIG.TRUSTED_PEERS_STORE_NAME).put(normalized, key);
+      tx.oncomplete = () => resolve();
+      tx.onerror = () => reject(tx.error);
+    });
+  } catch {
+    // memory cache still holds the pinned identity for this session
+  }
+  return normalized;
 };
 
 /* ------------------------------------------------------------------ */
