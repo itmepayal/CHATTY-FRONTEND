@@ -6,7 +6,21 @@ import BadgeIcon from "./BadgeIcon.jsx";
 import IllustratedBadge from "./IllustratedBadge.jsx";
 import { useBadgeStore } from "../../store/useBadgeStore.js";
 
-export default function BadgeDetailModal({ badge, isOwned = false, isFeatured = false, readOnly = false, onClose }) {
+const VISIBILITY_LABELS = {
+  public: "Public (Everyone)",
+  contacts: "Contacts Only",
+  private: "Private (Only Me)",
+  visible: "Visible on Profile",
+};
+
+export default function BadgeDetailModal({
+  badge,
+  isOwned = false,
+  isFeatured = false,
+  readOnly = false,
+  visibilityStatus = null,
+  onClose,
+}) {
   const { setFeaturedBadge } = useBadgeStore();
 
   React.useEffect(() => {
@@ -43,11 +57,11 @@ export default function BadgeDetailModal({ badge, isOwned = false, isFeatured = 
           initial={{ opacity: 0, scale: 0.95, y: 10 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.95, y: 10 }}
-          className="relative w-full max-w-md overflow-hidden rounded-3xl bg-base-100 border border-base-300 shadow-2xl"
+          className="relative w-full max-w-md overflow-hidden rounded-2xl bg-base-100 border border-base-300 shadow-xl"
         >
-          {/* Top Banner with Rarity Gradient */}
+          {/* Neutral banner keeps the achievement artwork in focus. */}
           <div
-            className={`h-36 w-full bg-gradient-to-br ${theme.gradient} relative flex items-center justify-center pt-2`}
+            className="h-36 w-full bg-base-200/70 border-b border-base-300 relative flex items-center justify-center pt-2"
           >
             <button
               onClick={onClose}
@@ -93,48 +107,129 @@ export default function BadgeDetailModal({ badge, isOwned = false, isFeatured = 
               {badge.description}
             </p>
 
-            {/* Live Progress Bar if in progress */}
-            {!isOwned && (badge.currentProgress !== undefined || badge.percentage !== undefined) && (
-              <div className="mt-3.5 p-3 rounded-2xl bg-base-200/50 border border-base-300 text-left">
-                <div className="flex items-center justify-between text-xs font-bold text-base-content/80 mb-1">
-                  <span>
-                    Progress: {badge.currentProgress || 0} / {badge.targetProgress || badge.criteria?.threshold || 1}
-                  </span>
-                  <span className="text-primary">{badge.percentage || 0}%</span>
-                </div>
-                <div className="w-full h-2 rounded-full bg-base-300 overflow-hidden">
-                  <div
-                    className="h-full bg-primary rounded-full transition-all duration-300"
-                    style={{ width: `${Math.min(100, badge.percentage || 0)}%` }}
-                  />
-                </div>
-              </div>
-            )}
+            {/* How to Earn It + Progress Details */}
+            {(() => {
+              const target = Math.max(
+                1,
+                Number(badge.targetProgress ?? badge.requirementTarget ?? badge.criteria?.threshold ?? badge.criteria?.target ?? 1) || 1,
+              );
+              const current = isOwned
+                ? target
+                : Math.min(target, Math.max(0, Number(badge.currentProgress ?? 0) || 0));
+              const remaining = Math.max(0, Number(badge.remainingProgress ?? target - current));
+              const pct = isOwned
+                ? 100
+                : Math.min(100, Math.round(Number(badge.completionPercentage ?? badge.percentage ?? (current / target) * 100) || 0));
+              const hasProgressData =
+                isOwned || badge.currentProgress !== undefined || badge.percentage !== undefined;
+              const statusLabel = isOwned ? "Earned" : current > 0 ? "In Progress" : "Locked";
+              const requirementText =
+                badge.requirementDescription ||
+                badge.criteria?.description ||
+                badge.description ||
+                "Complete this milestone to earn the badge.";
 
-            {/* Unlock Criteria Box */}
-            <div className="mt-4 p-3.5 rounded-2xl bg-base-200/60 border border-base-300 text-left">
-              <span className="text-[11px] font-semibold text-base-content/50 uppercase tracking-wider block mb-1">
-                Unlock Requirement
-              </span>
-              <p className="text-xs text-base-content/90 font-medium">
-                {badge.criteria?.description || `Reach target in ${badge.criteria?.type || "activity"}`}
-              </p>
-              {(badge.criteria?.threshold ?? badge.criteria?.target) && (
-                <span className="text-[11px] text-primary font-semibold mt-1 inline-block">
-                  Target: {(badge.criteria.threshold ?? badge.criteria.target).toLocaleString()}
-                </span>
-              )}
-            </div>
+              return (
+                <>
+                  {hasProgressData && (
+                    <div className="mt-3.5 p-3 rounded-2xl bg-base-200/50 border border-base-300 text-left">
+                      <div className="flex items-center justify-between text-xs font-bold text-base-content/80 mb-1">
+                        <span>
+                          {isOwned
+                            ? `${target.toLocaleString()} / ${target.toLocaleString()} completed`
+                            : `Progress: ${current.toLocaleString()} / ${target.toLocaleString()}`}
+                        </span>
+                        <span className={isOwned ? "text-emerald-500" : "text-primary"}>
+                          {pct}%
+                        </span>
+                      </div>
+                      <div className="w-full h-2 rounded-full bg-base-300 overflow-hidden">
+                        <div
+                          className={`h-full rounded-full transition-all duration-300 ${isOwned ? "bg-emerald-500" : "bg-primary"}`}
+                          style={{ width: `${pct}%` }}
+                        />
+                      </div>
+                    </div>
+                  )}
+
+                  <div className="mt-4 p-3.5 rounded-2xl bg-base-200/60 border border-base-300 text-left space-y-2">
+                    <span className="text-[11px] font-semibold text-base-content/50 uppercase tracking-wider block">
+                      How to earn it
+                    </span>
+                    <p className="text-xs text-base-content/90 font-medium leading-relaxed">
+                      {requirementText}
+                    </p>
+                    <div className="grid grid-cols-2 gap-2 pt-2 border-t border-base-300/70 text-[11px]">
+                      {badge.unlockCondition && (
+                        <div className="col-span-2">
+                          <span className="text-base-content/50 block">Requirement</span>
+                          <span className="font-semibold text-base-content">{badge.unlockCondition}</span>
+                        </div>
+                      )}
+                      <div>
+                        <span className="text-base-content/50 block">Target</span>
+                        <span className="font-semibold text-base-content">{target.toLocaleString()}</span>
+                      </div>
+                      <div>
+                        <span className="text-base-content/50 block">Status</span>
+                        <span className="font-semibold text-base-content">{statusLabel}</span>
+                      </div>
+                      {hasProgressData && (
+                        <>
+                          <div>
+                            <span className="text-base-content/50 block">Current Progress</span>
+                            <span className="font-semibold text-base-content">
+                              {current.toLocaleString()} / {target.toLocaleString()}
+                            </span>
+                          </div>
+                          <div>
+                            <span className="text-base-content/50 block">Remaining</span>
+                            <span className="font-semibold text-base-content">
+                              {isOwned ? "Completed" : `${remaining.toLocaleString()} left`}
+                            </span>
+                          </div>
+                        </>
+                      )}
+                    </div>
+                  </div>
+                </>
+              );
+            })()}
 
             {/* Reward Information */}
-            {(badge.rewards?.coins > 0 || badge.rewards?.bonusCoins > 0 || badge.rewards?.coinBonus > 0) && (
-              <div className="mt-2.5 flex items-center justify-center gap-2 text-xs font-semibold text-amber-500 bg-amber-500/10 border border-amber-500/20 py-1.5 px-3 rounded-xl">
-                <Coins className="w-4 h-4 text-amber-500" />
-                <span>
-                  Rewards +{badge.rewards?.coins || badge.rewards?.bonusCoins || badge.rewards?.coinBonus} Bonus Coins upon unlock!
-                </span>
-              </div>
-            )}
+            {(() => {
+              const points = badge.rewards?.points;
+              const bonusCoins = badge.rewards?.coins || badge.rewards?.bonusCoins || badge.rewards?.coinBonus || 0;
+              if (points == null && !bonusCoins && !badge.rewards?.title) return null;
+              return (
+                <div className="mt-2.5 flex flex-wrap items-center justify-center gap-2 text-xs font-semibold text-amber-500 bg-amber-500/10 border border-amber-500/20 py-1.5 px-3 rounded-xl">
+                  {points != null && <span className="inline-flex items-center gap-1 text-violet-500">
+                    <Sparkles className="w-3.5 h-3.5" />
+                    +{Number(points).toLocaleString()} Achievement Points
+                  </span>}
+                  {bonusCoins > 0 && (
+                    <span className="inline-flex items-center gap-1.5">
+                      <Coins className="w-4 h-4 text-amber-500" />
+                      +{bonusCoins} Bonus Coins
+                    </span>
+                  )}
+                  {badge.rewards?.title && (
+                    <span className="inline-flex items-center gap-1 text-primary">
+                      <Award className="w-3.5 h-3.5" />
+                      Title: {badge.rewards.title}
+                    </span>
+                  )}
+                </div>
+              );
+            })()}
+
+            {/* Visibility Status */}
+            <div className="mt-2.5 px-3 py-2 rounded-xl bg-base-200/50 border border-base-300/70 flex items-center justify-between text-xs">
+              <span className="text-base-content/60 font-medium">Visibility</span>
+              <span className="font-semibold text-base-content">
+                {VISIBILITY_LABELS[visibilityStatus] || (readOnly ? "Visible on Profile" : "Public (Everyone)")}
+              </span>
+            </div>
 
             {/* Contact profile details are read-only; owners can still showcase badges elsewhere. */}
             <div className="mt-6 pt-4 border-t border-base-300 flex items-center justify-between gap-3">

@@ -189,108 +189,75 @@ export default function PrivacySection({
           <ChevronRight className="size-4 text-base-content/40" />
         </div>
 
-        {/* Category 1: App Lock */}
-        <div className="py-4 border-t border-base-200/70">
-          <div className="flex items-start justify-between gap-4">
-            <div className="flex items-start gap-3">
-              <div className="p-2.5 rounded-xl bg-primary/10 text-primary shrink-0 mt-0.5">
-                <Lock className="size-4" />
-              </div>
-              <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <p className="text-sm font-semibold text-base-content">
-                    App Lock
-                  </p>
-                  <span
-                    className={`inline-flex items-center px-2 py-0.5 rounded-full text-[10px] font-semibold border ${
-                      isConfigured
-                        ? "bg-primary/10 text-primary border-primary/20"
-                        : "bg-base-200 text-base-content/60 border-base-300"
-                    }`}
-                  >
-                    {isConfigured ? "Active" : "Inactive"}
-                  </span>
-                </div>
-                <p className="text-xs text-base-content/60 mt-1">
-                  {isConfigured
-                    ? `Authentication: 4-digit PIN${biometricsEnabled ? " + Biometrics" : ""} · Locks ${
-                        autoLockDuration === "immediately"
-                          ? "immediately upon leaving"
-                          : `after ${autoLockDuration}`
-                      }`
-                    : "Require PIN to unlock Chatty and secure your messages on this device."}
-                </p>
-                <div className="flex items-center gap-2 mt-2.5 flex-wrap">
-                  {isConfigured ? (
-                    <>
-                      <button
-                        type="button"
-                        onClick={() => lockNow()}
-                        className="px-2.5 py-1 rounded-lg bg-base-200 hover:bg-base-300 text-base-content text-xs font-semibold transition-colors flex items-center gap-1.5"
-                        title="Lock Chatty immediately"
-                      >
-                        <LockKeyhole className="size-3" />
-                        <span>Lock Now</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setAppLockModal({ open: true, initialMode: "VIEW" })
-                        }
-                        className="px-2.5 py-1 rounded-lg bg-base-200 hover:bg-base-300 text-base-content text-xs font-semibold transition-colors flex items-center gap-1.5"
-                      >
-                        <Settings2 className="size-3" />
-                        <span>Manage App Lock</span>
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() =>
-                          setAppLockModal({
-                            open: true,
-                            initialMode: "VERIFY_FOR_DISABLE",
-                          })
-                        }
-                        className="px-2.5 py-1 rounded-lg bg-error/10 hover:bg-error/20 text-error text-xs font-semibold transition-colors"
-                      >
-                        Disable
-                      </button>
-                    </>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() =>
-                        setAppLockModal({
-                          open: true,
-                          initialMode: "ENTER_NEW",
-                        })
-                      }
-                      className="px-3 py-1.5 rounded-lg bg-primary hover:bg-primary/90 text-primary-content text-xs font-semibold transition-colors"
-                    >
-                      Set Up App Lock
-                    </button>
-                  )}
-                </div>
-              </div>
+      {/* Category 1: App Lock */}
+        <SettingsRow
+          title="App Lock"
+          desc={isConfigured
+            ? `4-digit PIN${biometricsEnabled ? " + Biometrics" : ""} · Locks ${
+                autoLockDuration === "immediately"
+                  ? "immediately when you leave"
+                  : autoLockDuration === "30s"
+                    ? "after 30 seconds"
+                    : `after ${autoLockDuration}`
+              }`
+            : "Require a PIN to unlock Chatty on this device."}
+          icon={Lock}
+          badge={isConfigured ? "Active" : null}
+          toggle={
+            <SettingsToggle
+              checked={isConfigured}
+              onChange={(targetChecked) => {
+                if (targetChecked) {
+                  setAppLockModal({ open: true, initialMode: "ENTER_NEW" });
+                } else {
+                  setAppLockModal({
+                    open: true,
+                    initialMode: "VERIFY_FOR_DISABLE",
+                  });
+                }
+              }}
+              label="Toggle App Lock"
+            />
+          }
+          className="border-t border-base-200/70"
+        >
+          {isConfigured ? (
+            <div className="flex flex-wrap gap-2">
+              <button
+                type="button"
+                onClick={() => lockNow()}
+                title="Lock Chatty immediately"
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-base-300/80 bg-base-200/60 px-3 text-xs font-semibold text-base-content transition-colors hover:bg-base-200"
+              >
+                <LockKeyhole className="size-3.5" />
+                <span>Lock Now</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAppLockModal({ open: true, initialMode: "VIEW" })}
+                className="inline-flex min-h-10 items-center gap-1.5 rounded-xl border border-base-300/80 bg-base-200/60 px-3 text-xs font-semibold text-base-content transition-colors hover:bg-base-200"
+              >
+                <Settings2 className="size-3.5" />
+                <span>Manage App Lock</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => setAppLockModal({ open: true, initialMode: "VERIFY_FOR_DISABLE" })}
+                className="inline-flex min-h-10 items-center rounded-xl border border-error/20 bg-error/5 px-3 text-xs font-semibold text-error transition-colors hover:bg-error/10"
+              >
+                Disable
+              </button>
             </div>
-
-            <div className="shrink-0 pt-0.5">
-              <SettingsToggle
-                checked={isConfigured}
-                onChange={(targetChecked) => {
-                  if (targetChecked) {
-                    setAppLockModal({ open: true, initialMode: "ENTER_NEW" });
-                  } else {
-                    setAppLockModal({
-                      open: true,
-                      initialMode: "VERIFY_FOR_DISABLE",
-                    });
-                  }
-                }}
-                label="Toggle App Lock"
-              />
-            </div>
-          </div>
-        </div>
+          ) : (
+            <button
+              type="button"
+              onClick={() => setAppLockModal({ open: true, initialMode: "ENTER_NEW" })}
+              className="inline-flex min-h-10 items-center rounded-xl bg-primary px-4 text-xs font-semibold text-primary-content transition-colors hover:bg-primary/90"
+            >
+              Set Up App Lock
+            </button>
+          )}
+        </SettingsRow>
 
         {/* Category 2: Individual Chat Lock */}
         <div className="py-4 border-t border-base-200/70">

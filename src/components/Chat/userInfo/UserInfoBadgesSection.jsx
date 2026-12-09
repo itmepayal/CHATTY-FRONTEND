@@ -75,9 +75,11 @@ export default function UserInfoBadgesSection({ userId }) {
             <Award className="size-4" /> No badges earned yet.
           </div>
         ) : (
-          <div className="flex items-center gap-2 py-2 text-xs text-base-content/60" role="status">
-            <Loader2 className="size-4 animate-spin text-primary" />
-            Loading badges…
+          <div className="flex items-center justify-between gap-3 py-2">
+            <p className="text-xs text-base-content/60">Badges couldn't be loaded.</p>
+            <button type="button" onClick={retry} className="btn btn-ghost btn-xs gap-1" aria-label="Retry loading badges">
+              <RefreshCw className="size-3.5" /> Retry
+            </button>
           </div>
         )}
       </Section>
@@ -95,6 +97,7 @@ export default function UserInfoBadgesSection({ userId }) {
                   data.featuredBadge.slug === (selectedAward.badge || selectedAward).slug)),
           )}
           readOnly
+          visibilityStatus={data?.visibility || "visible"}
           onClose={() => setSelectedAward(null)}
         />
       ) : null}

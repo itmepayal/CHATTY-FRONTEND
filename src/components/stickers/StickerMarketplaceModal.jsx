@@ -67,6 +67,7 @@ export default function StickerMarketplaceModal({
   isOpen,
   onClose,
   onSelectSticker,
+  asPage = false,
 }) {
   const { authUser } = useAuthStore();
   const isAdmin =
@@ -247,12 +248,24 @@ export default function StickerMarketplaceModal({
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/70 backdrop-blur-md animate-fade-in">
+      <div
+        className={
+          asPage
+            ? "min-h-screen pt-20 pb-8 px-2 sm:px-6 flex justify-center bg-base-200/40 select-none"
+            : "fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 bg-black/70 backdrop-blur-md animate-fade-in"
+        }
+      >
         <motion.div
-          initial={{ opacity: 0, scale: 0.96, y: 12 }}
+          initial={{ opacity: 0, scale: asPage ? 1 : 0.96, y: asPage ? 8 : 12 }}
           animate={{ opacity: 1, scale: 1, y: 0 }}
           exit={{ opacity: 0, scale: 0.96, y: 12 }}
-          className="relative w-full max-w-5xl h-[90vh] overflow-hidden rounded-3xl bg-base-100 border border-base-300 shadow-2xl flex flex-col text-base-content select-none"
+          role={asPage ? "region" : "dialog"}
+          aria-modal={!asPage}
+          className={
+            asPage
+              ? "relative w-full max-w-6xl xl:max-w-7xl min-h-[calc(100vh-7rem)] max-h-[calc(100vh-6.5rem)] overflow-hidden rounded-3xl bg-base-100 border border-base-300 shadow-xl flex flex-col text-base-content select-none"
+              : "relative w-full max-w-5xl h-[90vh] overflow-hidden rounded-3xl bg-base-100 border border-base-300 shadow-2xl flex flex-col text-base-content select-none"
+          }
         >
           {/* ========================================================================= */}
           {/* 1. HEADER SECTION                                                         */}

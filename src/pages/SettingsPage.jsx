@@ -9,11 +9,14 @@ import {
 } from "framer-motion";
 import {
   Bell,
+  Gift,
   Lock,
   MessageSquare,
   Palette,
   Shield,
   Sparkles,
+  Store,
+  Wallet,
   Eye,
 } from "lucide-react";
 import {
@@ -60,7 +63,7 @@ const SECTIONS = [
     id: "notifications",
     label: "Sounds & Notifications",
     icon: Bell,
-    desc: "Manage sound alerts, desktop notifications, and message preview snippets",
+    desc: "Manage sound alerts, desktop notifications, and notification delivery",
   },
   {
     id: "privacy",
@@ -80,9 +83,37 @@ const SECTIONS = [
     icon: Lock,
     desc: "End-to-End Encryption, key rotation, and backup management",
   },
+  {
+    id: "gift-store",
+    label: "Gift Store",
+    icon: Gift,
+    desc: "Browse gifts, send surprises, and track gift history",
+    route: "/gifts",
+  },
+  {
+    id: "store",
+    label: "Store",
+    icon: Store,
+    desc: "Discover, download, and manage sticker packs",
+    route: "/store",
+  },
+  {
+    id: "wallets",
+    label: "Wallets",
+    icon: Wallet,
+    desc: "View coin balance, daily bonus, and wallet transactions",
+    route: "/wallet",
+  },
 ];
 
-const VALID_SECTION_IDS = SECTIONS.map((s) => s.id);
+const MESSAGE_PREVIEW_SECTION = {
+  id: "message-preview",
+  label: "Message Preview",
+  icon: Eye,
+  desc: "Manage how message previews appear",
+};
+const NAV_SECTIONS = [...SECTIONS, MESSAGE_PREVIEW_SECTION];
+const VALID_SECTION_IDS = NAV_SECTIONS.map((s) => s.id);
 
 export default function SettingsPage() {
   const navigate = useNavigate();
@@ -160,7 +191,16 @@ export default function SettingsPage() {
 
   const handleSelectSection = useCallback(
     (id) => {
-      navigate(`/settings/${id}`);
+      const target = NAV_SECTIONS.find((s) => s.id === id);
+      if (target?.route) {
+        navigate(target.route);
+        return;
+      }
+      navigate(
+        id === "message-preview"
+          ? "/settings/message-preview#message-preview"
+          : `/settings/${id}`,
+      );
     },
     [navigate],
   );
@@ -175,6 +215,17 @@ export default function SettingsPage() {
     window.addEventListener("keydown", onKeyDown);
     return () => window.removeEventListener("keydown", onKeyDown);
   }, [handleBack]);
+
+  useEffect(() => {
+    if (activeSection !== "message-preview") return;
+    const frame = window.requestAnimationFrame(() => {
+      document.getElementById("message-preview")?.scrollIntoView({
+        behavior: "smooth",
+        block: "start",
+      });
+    });
+    return () => window.cancelAnimationFrame(frame);
+  }, [activeSection]);
 
   const changedCount = useMemo(() => {
     const appDiffs = Object.keys(APPEARANCE_DEFAULTS).filter(
@@ -272,7 +323,7 @@ export default function SettingsPage() {
   };
 
   const currentSectionMeta =
-    SECTIONS.find((s) => s.id === activeSection) || SECTIONS[0];
+    NAV_SECTIONS.find((s) => s.id === activeSection) || SECTIONS[0];
   const isPreviewEligible =
     activeSection === "appearance" || activeSection === "chat";
 
@@ -333,7 +384,7 @@ export default function SettingsPage() {
 
         <main className="mx-auto max-w-7xl px-4 sm:px-6 lg:px-8 py-5 sm:py-7 relative z-10 space-y-6 sm:space-y-7 min-w-0 overflow-x-hidden">
           <SettingsNavigation
-            sections={SECTIONS}
+            sections={NAV_SECTIONS}
             activeSection={activeSection}
             onSelectSection={handleSelectSection}
           />
@@ -408,7 +459,8 @@ export default function SettingsPage() {
                       />
                     )}
 
-                    {activeSection === "notifications" && (
+                    {(activeSection === "notifications" ||
+                      activeSection === "message-preview") && (
                       <NotificationsSection />
                     )}
 

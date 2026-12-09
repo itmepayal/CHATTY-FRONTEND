@@ -56,12 +56,26 @@ export const getDeviceId = () => {
         id.trim().length > 0 &&
         id !== "device-session-fallback"
       ) {
-        inMemoryDeviceId = id;
-        return id;
+        try {
+          localStorage.setItem("chatty:device_id", id.trim());
+        } catch {}
+        inMemoryDeviceId = id.trim();
+        return id.trim();
       }
-      id = generateUuid();
+      const browserId = localStorage.getItem("chatty:device_id");
+      if (
+        browserId &&
+        typeof browserId === "string" &&
+        browserId.trim().length > 0 &&
+        browserId !== "device-session-fallback"
+      ) {
+        id = browserId.trim();
+      } else {
+        id = generateUuid();
+      }
       try {
         localStorage.setItem(DEVICE_ID_KEY, id);
+        localStorage.setItem("chatty:device_id", id);
       } catch {}
       inMemoryDeviceId = id;
       return id;

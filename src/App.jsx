@@ -22,6 +22,8 @@ import UserProfileRoute from "./pages/UserProfileRoute";
 import SavedMessagesPage from "./pages/SavedMessagesPage";
 import FavoritesContactsPage from "./pages/FavoritesContactsPage";
 import AiStudioPage from "./pages/AiStudioPage";
+import GiftsPage from "./pages/GiftsPage";
+import StorePage from "./pages/StorePage";
 import { registerProtocolHandlerIfSupported } from "./utils/deepLink";
 
 import { useAuthStore } from "./store/useAuthStore";
@@ -41,6 +43,7 @@ import LiveLocationSender from "./components/Location/LiveLocationSender.jsx";
 import { useApplySettings } from "./hooks/useApplySettings.js";
 import AppLockScreen from "./components/settings/privacy/AppLockScreen.jsx";
 import { useAppLockStore } from "./store/useAppLockStore.js";
+import { isAppLockActiveSync } from "./lib/appLockStorage.js";
 import { usePrivacyStore } from "./store/usePrivacyStore.js";
 import { useChatLockStore } from "./store/useChatLockStore.js";
 import { useNotificationStore } from "./store/useNotificationStore.js";
@@ -86,6 +89,21 @@ const App = () => {
   const socket = useAuthStore((s) => s.socket);
   const { pathname, search } = useLocation();
   const navigate = useNavigate();
+  const isAdminRoute = pathname.startsWith("/admin");
+  const isAdminUser =
+    authUser?.role === "admin" ||
+    (Array.isArray(authUser?.adminRoles) && authUser.adminRoles.length > 0);
+  const isAdminSession = isAdminRoute || isAdminUser;
+  const isAppLocked = useAppLockStore((s) => s.isLocked && s.isConfigured);
+  const isAppLockInitializing = useAppLockStore((s) => s.isInitializing);
+  const lockCheckUid = authUser?._id ?? authUser?.id;
+  const activeLockUid = useAppLockStore((s) => s.activeUserId);
+  const needsSyncLockCheck = Boolean(
+    lockCheckUid &&
+      !isAdminRoute &&
+      String(activeLockUid || "") !== String(lockCheckUid) &&
+      isAppLockActiveSync(lockCheckUid),
+  );
 
   useEffect(() => {
     registerProtocolHandlerIfSupported();
@@ -120,18 +138,21 @@ const App = () => {
     const uid = authUser?._id ?? authUser?.id;
     if (uid) {
       useAppLockStore.getState().initAppLock(null, String(uid));
+      useBadgeStore.getState().setActiveUser?.(String(uid));
       usePrivacyStore.getState().fetchPrivacy?.();
       void ensureWebPushSubscribed({ requestPermissionIfNeeded: false });
     } else {
       useAppLockStore.getState().reset?.();
       useChatLockStore.getState().reset?.();
       usePrivacyStore.getState().resetPrivacy?.();
+      useBadgeStore.getState().reset?.();
+      useGiftStore.getState().reset?.();
     }
   }, [authUser]);
 
   // Cold-start URL deep linking from background push click (/chat?user=..., ?group=..., ?storyId=..., ?tab=...)
   useEffect(() => {
-    if (!authUser || !search) return;
+    if (!authUser || !search || isAppLocked || isAppLockInitializing || needsSyncLockCheck) return;
     const params = new URLSearchParams(search);
     const peerId = params.get("user");
     const groupId = params.get("group");
@@ -159,7 +180,7 @@ const App = () => {
         callId: callId || undefined,
       },
     });
-  }, [authUser, search]);
+  }, [authUser, search, isAppLocked, isAppLockInitializing, needsSyncLockCheck]);
 
   useEffect(() => {
     if (!socket || !authUser) return;
@@ -168,6 +189,7 @@ const App = () => {
     useNotificationStore.getState().bindSocketEvents(socket);
     useNotificationStore.getState().fetchUnreadCount();
 
+    const currentUserId = String(authUser?._id ?? authUser?.id ?? "");
     const onBadgeUnlocked = (data) =>
       useBadgeStore.getState().handleRealtimeUnlock(data);
     const onBadgeProgress = (data) =>
@@ -176,23 +198,57 @@ const App = () => {
       useBadgeStore.getState().handleRealtimeRevoke(data);
     const onBadgeCatalogUpdated = () =>
       useBadgeStore.getState().handleRealtimeCatalogUpdate();
+    const onBadgeFeaturedUpdated = (data) =>
+      useBadgeStore.getState().handleRealtimeFeaturedUpdate?.(data, currentUserId);
+    const onUserProfileUpdatedBadgeSync = (payload) => {
+      const uid = payload?.userId ? String(payload.userId) : "";
+      if (!uid || uid === currentUserId) return;
+      const store = useBadgeStore.getState();
+      if (store.userBadgesMap?.[uid] || store.userBadgeStatusMap?.[uid]) {
+        void store.fetchUserBadges(uid);
+      }
+    };
+    const onSocketReconnectBadges = () => {
+      useBadgeStore.getState().refreshCachedUserBadges?.();
+      void useGiftStore.getState().fetchWallet();
+    };
     const onGiftReceived = (data) => {
       if (data?.gift) {
         useGiftStore.getState().setCelebrationGift(data.gift);
-        useGiftStore.getState().fetchReceivedHistory();
-        useGiftStore.getState().fetchWallet();
+        void useGiftStore.getState().fetchReceivedHistory();
+        void useGiftStore.getState().fetchWallet();
+        void useGiftStore.getState().fetchTransactions({ page: 1 });
       }
     };
     const onGiftWalletUpdated = (data) => {
       if (data) {
-        useGiftStore.getState().fetchWallet();
+        useGiftStore.getState().applyRealtimeWalletUpdate?.(data);
+        void useGiftStore.getState().fetchWallet();
       }
+    };
+    const onWalletTransactionCreated = (data) => {
+      if (data) {
+        useGiftStore.getState().applyRealtimeTransaction?.(data);
+      }
+    };
+    const onGiftSent = (data) => {
+      if (data?.wallet) {
+        useGiftStore.getState().applyRealtimeWalletUpdate?.(data.wallet);
+      }
+      if (data?.transaction) {
+        useGiftStore.getState().applyRealtimeTransaction?.(data.transaction);
+      }
+      void useGiftStore.getState().fetchSentHistory();
     };
     const onAppearanceUpdated = (payload) => {
       const eventUserId = String(payload?.userId ?? "");
       const currentUserId = String(authUser?._id ?? authUser?.id ?? "");
       if (eventUserId && currentUserId && eventUserId !== currentUserId) return;
       useAppearanceStore.getState().applyRemoteAppearance(payload?.appearance ?? payload);
+    };
+    const onRelationshipBadgeInvalidate = (payload) => {
+      const targetUid = payload?.userId || payload?.contactId || payload?.blockedUserId;
+      if (targetUid) useBadgeStore.getState().clearUserBadges?.(String(targetUid));
     };
 
     socket.on("badge:unlocked", onBadgeUnlocked);
@@ -201,8 +257,18 @@ const App = () => {
     socket.on("achievement:progress", onBadgeProgress);
     socket.on("badge:revoked", onBadgeRevoked);
     socket.on("badge:catalog:updated", onBadgeCatalogUpdated);
+    socket.on("badge:featured:updated", onBadgeFeaturedUpdated);
+    socket.on("user:profile-updated", onUserProfileUpdatedBadgeSync);
+    socket.on("connect", onSocketReconnectBadges);
+    socket.on("contact:blocked", onRelationshipBadgeInvalidate);
+    socket.on("contact:removed", onRelationshipBadgeInvalidate);
+    socket.on("relationship:invalidated", onRelationshipBadgeInvalidate);
     socket.on("message:gift:received", onGiftReceived);
+    socket.on("gift:received", onGiftReceived);
+    socket.on("gift:sent", onGiftSent);
     socket.on("gift:wallet:updated", onGiftWalletUpdated);
+    socket.on("wallet:balance-updated", onGiftWalletUpdated);
+    socket.on("wallet:transaction-created", onWalletTransactionCreated);
     socket.on("settings:appearance:updated", onAppearanceUpdated);
 
     return () => {
@@ -214,8 +280,18 @@ const App = () => {
       socket.off("achievement:progress", onBadgeProgress);
       socket.off("badge:revoked", onBadgeRevoked);
       socket.off("badge:catalog:updated", onBadgeCatalogUpdated);
+      socket.off("badge:featured:updated", onBadgeFeaturedUpdated);
+      socket.off("user:profile-updated", onUserProfileUpdatedBadgeSync);
+      socket.off("connect", onSocketReconnectBadges);
+      socket.off("contact:blocked", onRelationshipBadgeInvalidate);
+      socket.off("contact:removed", onRelationshipBadgeInvalidate);
+      socket.off("relationship:invalidated", onRelationshipBadgeInvalidate);
       socket.off("message:gift:received", onGiftReceived);
+      socket.off("gift:received", onGiftReceived);
+      socket.off("gift:sent", onGiftSent);
       socket.off("gift:wallet:updated", onGiftWalletUpdated);
+      socket.off("wallet:balance-updated", onGiftWalletUpdated);
+      socket.off("wallet:transaction-created", onWalletTransactionCreated);
       socket.off("settings:appearance:updated", onAppearanceUpdated);
     };
   }, [socket, authUser]);
@@ -251,12 +327,6 @@ const App = () => {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, []);
 
-  const isAdminRoute = pathname.startsWith("/admin");
-  const isAdminUser =
-    authUser?.role === "admin" ||
-    (Array.isArray(authUser?.adminRoles) && authUser.adminRoles.length > 0);
-  const isAdminSession = isAdminRoute || isAdminUser;
-  const isAppLocked = useAppLockStore((s) => s.isLocked && s.isConfigured);
   const deviceLinkDeniedNotice = useAuthStore((s) => s.deviceLinkDeniedNotice);
   const clearDeviceLinkDeniedNotice = useAuthStore(
     (s) => s.clearDeviceLinkDeniedNotice,
@@ -265,12 +335,14 @@ const App = () => {
     isRestoreRequired,
     isBackupMissing,
     isMismatch,
+    isDeviceRevoked,
     newDeviceLinkState,
   } = useE2EE();
   const needsDeviceApprovalGate =
     Boolean(authUser) &&
     !isAdminRoute &&
-    (isRestoreRequired ||
+    (isDeviceRevoked ||
+      isRestoreRequired ||
       isBackupMissing ||
       isMismatch ||
       newDeviceLinkState === "denied");
@@ -408,7 +480,7 @@ const App = () => {
   }
 
   // Defensive DOM protection: If App Lock is active, render only the lock screen
-  if (authUser && isAppLocked && !isAdminRoute) {
+  if (authUser && (isAppLocked || needsSyncLockCheck) && !isAdminRoute) {
     return (
       <div className="min-h-screen bg-base-100 text-base-content">
         <AppLockScreen />
@@ -474,6 +546,26 @@ const App = () => {
           <Route
             path="/saved"
             element={authUser ? <SavedMessagesPage /> : <Navigate to="/login" replace />}
+          />
+
+          <Route
+            path="/gifts"
+            element={authUser ? <GiftsPage defaultTab="store" /> : <Navigate to="/login" replace />}
+          />
+
+          <Route
+            path="/store"
+            element={authUser ? <StorePage /> : <Navigate to="/login" replace />}
+          />
+
+          <Route
+            path="/stickers"
+            element={authUser ? <StorePage /> : <Navigate to="/login" replace />}
+          />
+
+          <Route
+            path="/wallet"
+            element={authUser ? <GiftsPage defaultTab="wallet" /> : <Navigate to="/login" replace />}
           />
 
           <Route path="/favorites" element={authUser ? <FavoritesContactsPage /> : <Navigate to="/login" replace />} />

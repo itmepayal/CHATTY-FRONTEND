@@ -20,6 +20,7 @@ import {
   Maximize2,
 } from "lucide-react";
 import { useStoryStore } from "../../store/useStoryStore.js";
+import { usePrivacyStore } from "../../store/usePrivacyStore.js";
 import { customToast as toast } from "../toast/customToastService.js";
 import PrivacySelectorModal from "./PrivacySelectorModal.jsx";
 
@@ -349,6 +350,23 @@ export const StoryCreatorModal = () => {
 
   useEffect(() => {
     if (!isCreatorOpen) return;
+    const priv = usePrivacyStore.getState().privacy || {};
+    const statusVis = priv.statusVisibility || "contacts";
+    const mappedPrivacy =
+      statusVis === "only_share_with"
+        ? "custom"
+        : statusVis === "contacts_except"
+          ? "excluded"
+          : "contacts";
+    setPrivacy(mappedPrivacy);
+    setSelectedCustomUsers(
+      mappedPrivacy === "custom" ? [...(priv.statusIncluded || [])].map(String) : [],
+    );
+    setSelectedExcludedUsers(
+      mappedPrivacy === "excluded"
+        ? [...(priv.statusExceptions || [])].map(String)
+        : [],
+    );
     const onKey = (e) => {
       if (e.key === "Escape" && !privacyModalType) handleClose();
     };

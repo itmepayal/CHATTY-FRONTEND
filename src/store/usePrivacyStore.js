@@ -55,6 +55,9 @@ export const DEFAULT_PRIVACY = {
   aboutVisibility: "everyone",
   statusVisibility: "contacts",
   groupAddPermission: "everyone",
+  badgeVisibility: "public",
+  version: 1,
+  updatedAt: null,
   lastSeenExceptions: [],
   profilePhotoExceptions: [],
   aboutExceptions: [],
@@ -84,6 +87,11 @@ export const cleanPrivacy = (p = {}) => {
     aboutVisibility: p.aboutVisibility ?? "everyone",
     statusVisibility: p.statusVisibility ?? "contacts",
     groupAddPermission: p.groupAddPermission ?? "everyone",
+    badgeVisibility: ["public", "contacts", "private"].includes(p.badgeVisibility)
+      ? p.badgeVisibility
+      : "public",
+    version: Number(p.version ?? p.privacyVersion ?? 1) || 1,
+    updatedAt: p.updatedAt || p.privacyUpdatedAt || null,
     lastSeenExceptions: toList(p.lastSeenExceptions),
     profilePhotoExceptions: toList(p.profilePhotoExceptions),
     aboutExceptions: toList(p.aboutExceptions),
@@ -95,9 +103,47 @@ export const cleanPrivacy = (p = {}) => {
 };
 
 let storeEpoch = 0;
+let privacyChannel = null;
+
+const getPrivacyBroadcastChannel = () => {
+  if (typeof BroadcastChannel === "undefined") return null;
+  if (!privacyChannel) {
+    try {
+      privacyChannel = new BroadcastChannel("chatty-privacy-sync");
+      privacyChannel.onmessage = (event) => {
+        const msg = event?.data;
+        if (msg?.type === "PRIVACY_SYNC" && msg.payload) {
+          usePrivacyStore
+            .getState()
+            .applyRemotePrivacy(msg.payload, { fromBroadcast: true });
+        }
+      };
+    } catch {
+      return null;
+    }
+  }
+  return privacyChannel;
+};
+
+const unwrapPrivacyPayload = (raw) => {
+  if (!raw || typeof raw !== "object") return { data: null, version: 0, updatedAtMs: 0 };
+  const body =
+    raw.settings && typeof raw.settings === "object" ? raw.settings : raw;
+  const version = Number(raw.version ?? body.version ?? body.privacyVersion ?? 0) || 0;
+  const rawTs = raw.updatedAt ?? body.updatedAt ?? body.privacyUpdatedAt ?? null;
+  const parsedTs = rawTs ? Date.parse(String(rawTs)) : 0;
+  return {
+    data: body,
+    version,
+    updatedAtMs: Number.isFinite(parsedTs) ? parsedTs : 0,
+  };
+};
 
 export const usePrivacyStore = create((set, get) => ({
   privacy: DEFAULT_PRIVACY,
+  privacyVersion: 0,
+  lastUpdatedAt: 0,
+  savingCount: 0,
   isLoading: false,
   isSaving: false,
 
@@ -105,13 +151,116 @@ export const usePrivacyStore = create((set, get) => ({
     storeEpoch += 1;
     set({
       privacy: { ...DEFAULT_PRIVACY },
+      privacyVersion: 0,
+      lastUpdatedAt: 0,
+      savingCount: 0,
       isLoading: false,
       isSaving: false,
     });
   },
 
+  applyRemotePrivacy: (incoming, opts = {}) => {
+    if (!incoming || typeof incoming !== "object") return false;
+    const { data, version, updatedAtMs } = unwrapPrivacyPayload(incoming);
+    if (!data) return false;
+
+    const currentVersion = get().privacyVersion || 0;
+    const currentUpdatedAt = get().lastUpdatedAt || 0;
+    if (version > 0 && currentVersion > 0) {
+      if (version < currentVersion) return false;
+      if (
+        version === currentVersion &&
+        updatedAtMs > 0 &&
+        currentUpdatedAt > 0 &&
+        updatedAtMs < currentUpdatedAt
+      ) {
+        return false;
+      }
+    } else if (updatedAtMs > 0 && currentUpdatedAt > 0 && updatedAtMs < currentUpdatedAt) {
+      return false;
+    }
+
+    const epoch = storeEpoch;
+    const prevLocked = get().privacy?.lockedChats || [];
+    const nextLocked =
+      data.lockedChats !== undefined ? toList(data.lockedChats) : prevLocked;
+
+    const authUser = useAuthStore.getState().authUser;
+    const uid = authUser?._id ?? authUser?.id ?? data?._id ?? data?.id;
+    const localCfg = uid ? loadLocalConfig(String(uid)) : null;
+    const localAppLockActive = Boolean(
+      localCfg?.enabled === true && localCfg?.verifier,
+    );
+
+    const merged = cleanPrivacy({
+      ...get().privacy,
+      ...data,
+      lockedChats: nextLocked,
+      appLockEnabled: localAppLockActive,
+      appLockTimeout: localCfg?.timeout || data.appLockTimeout || "immediately",
+    });
+
+    set({
+      privacy: merged,
+      privacyVersion: Math.max(currentVersion, version || merged.version || 0),
+      lastUpdatedAt: Math.max(currentUpdatedAt, updatedAtMs || 0),
+    });
+
+    if (merged.badgeVisibility) {
+      import("./useBadgeStore.js")
+        .then(({ useBadgeStore }) => {
+          useBadgeStore
+            .getState()
+            .syncVisibilityFromRemote?.(merged.badgeVisibility);
+        })
+        .catch(() => {});
+    }
+
+    if (!opts.fromBroadcast) {
+      try {
+        getPrivacyBroadcastChannel()?.postMessage({
+          type: "PRIVACY_SYNC",
+          payload: {
+            settings: merged,
+            version: Math.max(currentVersion, version || merged.version || 0),
+            updatedAt: merged.updatedAt,
+          },
+        });
+      } catch {
+        /* ignore BroadcastChannel unavailable */
+      }
+    }
+
+    import("./useAppLockStore.js")
+      .then(({ useAppLockStore }) => {
+        if (epoch !== storeEpoch) return;
+        const currentAuth = useAuthStore.getState().authUser;
+        const resolvedUid =
+          currentAuth?._id ?? currentAuth?.id ?? data?._id ?? data?.id;
+        if (resolvedUid && useAppLockStore.getState().activeUserId !== String(resolvedUid)) {
+          useAppLockStore.getState().initAppLock(merged, String(resolvedUid));
+        }
+      })
+      .catch(() => {});
+
+    if (merged.typingIndicator === false) {
+      import("./useChatStore.js")
+        .then(({ useChatStore }) => {
+          useChatStore.getState().emitTyping(false);
+        })
+        .catch(() => {});
+      import("./useGroupStore.js")
+        .then(({ useGroupStore }) => {
+          useGroupStore.getState().emitTyping(false);
+        })
+        .catch(() => {});
+    }
+    return true;
+  },
+
   fetchPrivacy: async () => {
     const epoch = storeEpoch;
+    getPrivacyBroadcastChannel();
     set({ isLoading: true });
     try {
       const deviceId = getBrowserDeviceId();
@@ -121,7 +270,26 @@ export const usePrivacyStore = create((set, get) => ({
       if (epoch !== storeEpoch) return;
       const data = res?.data?.data ?? {};
       const next = cleanPrivacy(data);
-      set({ privacy: next });
+      const nextVersion = Number(data.version || next.version || 0);
+      const nextTs = data.updatedAt ? Date.parse(String(data.updatedAt)) || 0 : 0;
+      const curVersion = get().privacyVersion || 0;
+      if (nextVersion > 0 && curVersion > 0 && nextVersion < curVersion) {
+        return;
+      }
+      set({
+        privacy: next,
+        privacyVersion: Math.max(curVersion, nextVersion),
+        lastUpdatedAt: Math.max(get().lastUpdatedAt || 0, nextTs),
+      });
+      if (next.badgeVisibility) {
+        import("./useBadgeStore.js")
+          .then(({ useBadgeStore }) => {
+            useBadgeStore
+              .getState()
+              .syncVisibilityFromRemote?.(next.badgeVisibility);
+          })
+          .catch(() => {});
+      }
       import("./useAppLockStore.js")
         .then(({ useAppLockStore }) => {
           if (epoch !== storeEpoch) return;
@@ -149,20 +317,36 @@ export const usePrivacyStore = create((set, get) => ({
       return false;
     }
 
-    if (get().isSaving) return false;
-
     const prev = get().privacy;
+    const prevVersion = get().privacyVersion || 0;
     const next = { ...prev, ...patch };
-    set({ privacy: next, isSaving: true });
+    const nextSavingCount = (get().savingCount || 0) + 1;
+    set({ privacy: next, savingCount: nextSavingCount, isSaving: true });
 
     try {
       const res = await axiosInstance.patch("/users/privacy", patch);
       const saved = res?.data?.data ?? {};
-      set({ privacy: cleanPrivacy(saved) });
-
-      const socket = useAuthStore.getState().socket;
-      if (socket?.connected) {
-        socket.emit("privacy:update");
+      const cleaned = cleanPrivacy(saved);
+      const savedVersion = Number(saved.version || cleaned.version || 0);
+      const savedTs = saved.updatedAt ? Date.parse(String(saved.updatedAt)) || 0 : 0;
+      if (savedVersion === 0 || savedVersion >= (get().privacyVersion || 0)) {
+        set({
+          privacy: cleaned,
+          privacyVersion: Math.max(get().privacyVersion || 0, savedVersion),
+          lastUpdatedAt: Math.max(get().lastUpdatedAt || 0, savedTs),
+        });
+        try {
+          getPrivacyBroadcastChannel()?.postMessage({
+            type: "PRIVACY_SYNC",
+            payload: {
+              settings: cleaned,
+              version: savedVersion || prevVersion,
+              updatedAt: cleaned.updatedAt,
+            },
+          });
+        } catch {
+          /* ignore BroadcastChannel unavailable */
+        }
       }
       return true;
     } catch (err) {
@@ -172,7 +356,8 @@ export const usePrivacyStore = create((set, get) => ({
       );
       return false;
     } finally {
-      set({ isSaving: false });
+      const rem = Math.max(0, (get().savingCount || 1) - 1);
+      set({ savingCount: rem, isSaving: rem > 0 });
     }
   },
 
@@ -204,12 +389,12 @@ export const usePrivacyStore = create((set, get) => ({
     try {
       const res = await axiosInstance.patch("/users/privacy", valid);
       const saved = res?.data?.data ?? {};
-      set({ privacy: cleanPrivacy(saved) });
-
-      const socket = useAuthStore.getState().socket;
-      if (socket?.connected) {
-        socket.emit("privacy:update");
-      }
+      const cleaned = cleanPrivacy(saved);
+      const savedVersion = Number(saved.version || cleaned.version || 0);
+      set({
+        privacy: cleaned,
+        privacyVersion: Math.max(get().privacyVersion || 0, savedVersion),
+      });
     } catch (err) {
       set({ privacy: prev });
       toast.error(
@@ -222,62 +407,21 @@ export const usePrivacyStore = create((set, get) => ({
 
   initFromUser: (user) => {
     if (!user) return;
-    const epoch = storeEpoch;
     if (
       user.readReceipts === undefined &&
       user.showOnlineStatus === undefined &&
       user.typingIndicator === undefined &&
       user.lastSeenVisibility === undefined &&
       user.lockedChats === undefined &&
-      user.appLockEnabled === undefined
+      user.appLockEnabled === undefined &&
+      user.settings === undefined
     ) {
       get().fetchPrivacy();
       return;
     }
-    const nextLocked =
-      user.lockedChats !== undefined ? toList(user.lockedChats) : [];
-
-    const authUser = useAuthStore.getState().authUser;
-    const uid = authUser?._id ?? authUser?.id ?? user?._id ?? user?.id;
-    const localCfg = uid ? loadLocalConfig(String(uid)) : null;
-    const localAppLockActive = Boolean(
-      localCfg?.enabled === true && localCfg?.verifier,
-    );
-
-    const next = cleanPrivacy({
-      ...DEFAULT_PRIVACY,
-      ...user,
-      lockedChats: nextLocked,
-      // Never let remote/socket payloads clobber this browser's device-local App Lock status
-      appLockEnabled: localAppLockActive,
-      appLockTimeout: localCfg?.timeout || user.appLockTimeout || "immediately",
-    });
-    set({ privacy: next });
-    if (user.lockedChats === undefined) {
+    const applied = get().applyRemotePrivacy(user);
+    if (applied && user.lockedChats === undefined && !user.settings) {
       get().fetchPrivacy();
-    }
-    import("./useAppLockStore.js")
-      .then(({ useAppLockStore }) => {
-        if (epoch !== storeEpoch) return;
-        const currentAuth = useAuthStore.getState().authUser;
-        const resolvedUid =
-          currentAuth?._id ?? currentAuth?.id ?? user?._id ?? user?.id;
-        if (resolvedUid && useAppLockStore.getState().activeUserId !== String(resolvedUid)) {
-          useAppLockStore.getState().initAppLock(next, String(resolvedUid));
-        }
-      })
-      .catch(() => {});
-    if (next.typingIndicator === false) {
-      import("./useChatStore.js")
-        .then(({ useChatStore }) => {
-          useChatStore.getState().emitTyping(false);
-        })
-        .catch(() => {});
-      import("./useGroupStore.js")
-        .then(({ useGroupStore }) => {
-          useGroupStore.getState().emitTyping(false);
-        })
-        .catch(() => {});
     }
   },
 }));

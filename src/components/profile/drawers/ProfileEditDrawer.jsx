@@ -18,8 +18,9 @@ import {
   AlertCircle,
   Lock,
   PencilLine,
+  Sparkles,
 } from "lucide-react";
-import { FIELDS, BIO_MAX, PROFILE_SPRING } from "../common/ProfileTokens";
+import { FIELDS, BIO_MAX, STATUS_MAX, PROFILE_SPRING } from "../common/ProfileTokens";
 
 const FIELD_ICONS = {
   fullName: User,
@@ -414,6 +415,53 @@ export default function ProfileEditDrawer({
                 </div>
 
                 <FieldError message={errors.bio} />
+              </motion.div>
+
+              {/* Custom status input (independent from About / Bio) */}
+              <motion.div variants={itemVariants} className="space-y-1.5">
+                <div className="flex items-center justify-between">
+                  <label
+                    htmlFor="drawer-input-customStatus"
+                    className="flex items-center gap-1 text-xs font-semibold text-base-content/80 sm:text-sm"
+                  >
+                    <span>Custom status</span>
+                  </label>
+                  <span
+                    className={`text-xs tabular-nums ${
+                      (form.customStatus || "").length > STATUS_MAX
+                        ? "font-semibold text-error"
+                        : "text-base-content/50"
+                    }`}
+                  >
+                    {(form.customStatus || "").length}/{STATUS_MAX}
+                  </span>
+                </div>
+
+                <div className="group relative">
+                  <Sparkles
+                    className={`pointer-events-none absolute left-3.5 top-1/2 -translate-y-1/2 size-4 transition-colors ${
+                      errors.customStatus
+                        ? "text-error"
+                        : "text-base-content/40 group-focus-within:text-primary"
+                    }`}
+                  />
+                  <input
+                    id="drawer-input-customStatus"
+                    name="customStatus"
+                    type="text"
+                    ref={(el) => (inputRefs.current.customStatus = el)}
+                    value={form.customStatus || ""}
+                    onChange={handleFieldChange}
+                    disabled={isSaving}
+                    placeholder="e.g. Available, In a meeting…"
+                    aria-invalid={Boolean(errors.customStatus)}
+                    className={`input input-bordered w-full rounded-xl bg-base-100 pl-10 text-sm transition-shadow focus:shadow-[0_0_0_3px] focus:shadow-primary/15 ${
+                      errors.customStatus ? "input-error" : ""
+                    }`}
+                  />
+                </div>
+
+                <FieldError message={errors.customStatus} />
               </motion.div>
             </motion.form>
 

@@ -6,7 +6,7 @@ import IllustratedBadge from "./IllustratedBadge.jsx";
 /**
  * AchievementCard Component
  * 
- * Premium gaming-grade card displaying:
+ * Account & Security aligned achievement card displaying:
  * - Unique badge artwork
  * - Badge name, rarity, category
  * - Detailed achievement description
@@ -39,6 +39,7 @@ export default function AchievementCard({
   const target = Math.max(1, targetProgress);
   const percent = isUnlocked ? 100 : Math.min(100, Math.max(0, percentage));
   const coins = badge.rewards?.coins || badge.rewards?.bonusCoins || 0;
+  const points = badge.rewards?.points ?? badge.points ?? badge.achievementPoints;
 
   return (
     <div
@@ -51,29 +52,18 @@ export default function AchievementCard({
           onClick();
         }
       }}
-      className={`group relative flex flex-col justify-between p-4 sm:p-5 rounded-3xl border transition-all duration-300 select-none ${
-        onClick ? "cursor-pointer hover:-translate-y-1 hover:shadow-xl active:scale-[0.99]" : ""
+      className={`group relative flex flex-col justify-between p-4 rounded-2xl border shadow-sm transition-colors select-none ${
+        onClick ? "cursor-pointer hover:border-primary/40 active:bg-base-200/50" : ""
       } ${
         isUnlocked
           ? isFeatured
-            ? "bg-gradient-to-br from-base-100 via-primary/5 to-base-100 border-primary shadow-md hover:border-primary"
-            : "bg-base-100/90 border-base-300 hover:border-primary/50 hover:shadow-lg"
+            ? "bg-base-100 border-primary/50"
+            : "bg-base-100 border-base-300/80"
           : isInProgress
-          ? "bg-base-100/95 border-amber-500/30 hover:border-amber-500/60 hover:shadow-md"
-          : "bg-base-200/40 border-base-300/80 opacity-75 hover:opacity-100 hover:border-base-content/20"
+          ? "bg-base-100 border-base-300/80"
+          : "bg-base-100 border-base-300/80"
       } ${className}`}
     >
-      {/* Top Background Gradient Highlight */}
-      <div
-        className={`pointer-events-none absolute -top-12 -right-12 w-32 h-32 rounded-full blur-2xl opacity-15 transition-opacity group-hover:opacity-30 ${
-          isUnlocked
-            ? `bg-gradient-to-br ${theme.gradient}`
-            : isInProgress
-            ? "bg-amber-500/20"
-            : "bg-slate-500/10"
-        }`}
-      />
-
       {/* Main Top Section */}
       <div className="flex items-start gap-3.5 sm:gap-4 relative z-10">
         {/* Unique Illustrated Badge Artwork */}
@@ -123,7 +113,7 @@ export default function AchievementCard({
           </div>
 
           {/* Badge Name */}
-          <h4 className="text-sm sm:text-base font-extrabold text-base-content mt-1 truncate group-hover:text-primary transition-colors">
+          <h4 className="text-sm sm:text-base font-bold text-base-content mt-1 break-words group-hover:text-primary transition-colors">
             {badge.name}
           </h4>
 
@@ -134,6 +124,10 @@ export default function AchievementCard({
 
           {/* Rewards & Unlock Date Info */}
           <div className="flex items-center gap-2 mt-2 flex-wrap">
+            {points != null && Number.isFinite(Number(points)) && <span className="inline-flex items-center gap-1 text-[11px] font-bold text-violet-500 bg-violet-500/10 border border-violet-500/20 px-2 py-0.5 rounded-lg">
+              <Sparkles className="size-3 text-violet-500" />
+              <span>+{points} pts</span>
+            </span>}
             {coins > 0 && (
               <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-500 bg-amber-500/10 border border-amber-500/20 px-2 py-0.5 rounded-lg">
                 <Coins className="size-3 text-amber-500" />

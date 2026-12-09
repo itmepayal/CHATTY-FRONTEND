@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { Link, useLocation } from "react-router-dom";
 import { useAuthStore } from "../store/useAuthStore";
-import { LogOut, Settings, User, Bookmark } from "lucide-react";
+import { LogOut, Settings, User, Bookmark, Gift } from "lucide-react";
 import { ChattyLogo } from "./common/ChattyLogo";
 import { NotificationBell } from "./notifications/NotificationBell.jsx";
 import NotificationCenterModal from "./contact/NotificationCenterModal.jsx";
@@ -56,6 +56,18 @@ const Navbar = () => {
               >
                 <Bookmark className="size-4" />
                 <span className="hidden sm:inline">Saved</span>
+              </Link>
+            )}
+
+            {authUser && (
+              <Link
+                to="/gifts"
+                className={navBtn("/gifts")}
+                aria-label="Gift Store & Wallet"
+                title="Gift Store & Wallet"
+              >
+                <Gift className="size-4" />
+                <span className="hidden sm:inline">Gifts</span>
               </Link>
             )}
 

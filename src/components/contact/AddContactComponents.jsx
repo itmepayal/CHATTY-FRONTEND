@@ -125,7 +125,11 @@ export const ContactRow = ({
   onMessage,
 }) => {
   const isContact = Boolean(user.isContact || user.relationship === "connected");
-  const isBlocked = Boolean(user.isBlocked || user.relationship === "blocked");
+  const isBlocked = Boolean(
+    user.isBlocked ||
+      user.relationship === "blocked" ||
+      user.canAddContact === false,
+  );
   const isSent = user.relationship === "request_sent";
   const isIncoming = user.relationship === "incoming_request";
 

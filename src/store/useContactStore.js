@@ -320,19 +320,97 @@ export const useContactStore = create((set, get) => ({
     }
   },
 
+  applyLocalBlockCleanup: (userId) => {
+    const id = String(userId || "");
+    if (!id) return;
+    set((st) => ({
+      contacts: st.contacts.filter((c) => c.id !== id),
+      contactIds: st.contactIds.filter((x) => x !== id),
+      requests: {
+        incoming: st.requests.incoming.filter(
+          (r) => String(r.sender?.id || r.sender?._id || "") !== id,
+        ),
+        outgoing: st.requests.outgoing.filter(
+          (r) => String(r.recipient?.id || r.recipient?._id || "") !== id,
+        ),
+      },
+      results: st.results.map((r) =>
+        r.id === id
+          ? {
+              ...r,
+              isContact: false,
+              isBlocked: true,
+              canAddContact: false,
+              relationship: "blocked",
+              mutualCount: 0,
+              avatar: null,
+              bio: "",
+              customStatus: "",
+              location: "",
+              website: "",
+              phone: undefined,
+              email: undefined,
+            }
+          : r,
+      ),
+    }));
+  },
+
+  applyLocalUnblockCleanup: (userId) => {
+    const id = String(userId || "");
+    if (!id) return;
+    set((st) => ({
+      blockedUsers: st.blockedUsers.filter((u) => u.id !== id),
+      results: st.results.map((r) =>
+        r.id === id
+          ? { ...r, isBlocked: false, canAddContact: true, relationship: "none" }
+          : r,
+      ),
+    }));
+  },
+
   blockUser: async (userId) => {
     const id = String(userId);
     try {
       await axiosInstance.post(`/users/${id}/block`);
       toast.success("User blocked");
-      set((st) => ({
-        contacts: st.contacts.filter((c) => c.id !== id),
-        contactIds: st.contactIds.filter((x) => x !== id),
-        results: st.results.map((r) =>
-          r.id === id ? { ...r, isBlocked: true, relationship: "blocked" } : r,
-        ),
-      }));
+      get().applyLocalBlockCleanup(id);
       get().fetchBlockedUsers();
+      import("./useAuthStore.js")
+        .then(({ useAuthStore }) => {
+          useAuthStore.setState((state) => ({
+            authUser: state.authUser
+              ? {
+                  ...state.authUser,
+                  blockedUsers: [
+                    ...new Set([...(state.authUser.blockedUsers || []), id]),
+                  ],
+                  favorites: (state.authUser.favorites || []).filter(
+                    (f) => String(f) !== id,
+                  ),
+                }
+              : null,
+          }));
+          useAuthStore.getState().fetchBlockedUsers?.();
+        })
+        .catch(() => {});
+      import("./useStoryStore.js")
+        .then(({ useStoryStore }) => {
+          useStoryStore.getState().removeUserFromFeed?.(id);
+        })
+        .catch(() => {});
+      import("./useBadgeStore.js")
+        .then(({ useBadgeStore }) => {
+          useBadgeStore.getState().clearUserBadges?.(id);
+        })
+        .catch(() => {});
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("chatty:relationship-invalidated", {
+            detail: { userId: id, isBlockedByMe: true },
+          }),
+        );
+      }
       return true;
     } catch (e) {
       toast.error(errMsg(e, "Couldn't block user"));
@@ -345,12 +423,22 @@ export const useContactStore = create((set, get) => ({
     try {
       await axiosInstance.delete(`/users/${id}/block`);
       toast.success("User unblocked");
-      set((st) => ({
-        blockedUsers: st.blockedUsers.filter((u) => u.id !== id),
-        results: st.results.map((r) =>
-          r.id === id ? { ...r, isBlocked: false, relationship: "none" } : r,
-        ),
-      }));
+      get().applyLocalUnblockCleanup(id);
+      import("./useAuthStore.js")
+        .then(({ useAuthStore }) => {
+          useAuthStore.setState((state) => ({
+            authUser: state.authUser
+              ? {
+                  ...state.authUser,
+                  blockedUsers: (state.authUser.blockedUsers || []).filter(
+                    (b) => String(b) !== id,
+                  ),
+                }
+              : null,
+          }));
+          useAuthStore.getState().fetchBlockedUsers?.();
+        })
+        .catch(() => {});
       return true;
     } catch (e) {
       toast.error(errMsg(e, "Couldn't unblock user"));
@@ -558,24 +646,43 @@ export const useContactStore = create((set, get) => ({
       get().fetchContacts();
     };
 
+    const purgeContactAndRequests = (targetId, isBlockedByMe = false) => {
+      const tid = String(targetId || "");
+      if (!tid) return;
+      get().applyLocalBlockCleanup(tid);
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("chatty:relationship-invalidated", {
+            detail: { userId: tid, isBlockedByMe },
+          }),
+        );
+      }
+      import("./useBadgeStore.js")
+        .then(({ useBadgeStore }) => {
+          useBadgeStore.getState().clearUserBadges?.(tid);
+        })
+        .catch(() => {});
+    };
+
     const onContactRemoved = (payload) => {
       const contactId = payload?.contactId;
       if (contactId) {
-        set((st) => ({
-          contacts: st.contacts.filter((c) => c.id !== contactId),
-          contactIds: st.contactIds.filter((x) => x !== contactId),
-        }));
+        purgeContactAndRequests(contactId, false);
       }
     };
 
     const onContactBlocked = (payload) => {
       const userId = payload?.userId;
       if (userId) {
-        set((st) => ({
-          contacts: st.contacts.filter((c) => c.id !== userId),
-          contactIds: st.contactIds.filter((x) => x !== userId),
-        }));
+        purgeContactAndRequests(userId, true);
         get().fetchBlockedUsers();
+      }
+    };
+
+    const onRelationshipInvalidated = (payload) => {
+      const userId = payload?.userId;
+      if (userId) {
+        purgeContactAndRequests(userId, false);
       }
     };
 
@@ -619,6 +726,7 @@ export const useContactStore = create((set, get) => ({
     socket.on("contact:added", onContactAdded);
     socket.on("contact:removed", onContactRemoved);
     socket.on("contact:blocked", onContactBlocked);
+    socket.on("contact:relationship-invalidated", onRelationshipInvalidated);
     socket.on("contact:unblocked", onContactUnblocked);
     socket.on("notification:new", onNotificationNew);
     socket.on("notification:read", onNotificationRead);
@@ -632,6 +740,7 @@ export const useContactStore = create((set, get) => ({
       socket.off("contact:added", onContactAdded);
       socket.off("contact:removed", onContactRemoved);
       socket.off("contact:blocked", onContactBlocked);
+      socket.off("contact:relationship-invalidated", onRelationshipInvalidated);
       socket.off("contact:unblocked", onContactUnblocked);
       socket.off("notification:new", onNotificationNew);
       socket.off("notification:read", onNotificationRead);

@@ -83,8 +83,8 @@ export const useAuthStore = create((set, get) => ({
     }
   },
 
-  fetchCurrentUser: async () => {
-    set({ isFetchingUser: true });
+  fetchCurrentUser: async ({ silent = false } = {}) => {
+    if (!silent) set({ isFetchingUser: true });
     try {
       const res = await axiosInstance.get("/users/me", {
         withCredentials: true,
@@ -92,14 +92,27 @@ export const useAuthStore = create((set, get) => ({
       const user = extractUser(res);
       if (user) {
         set((state) => ({
-          authUser: state.authUser ? { ...state.authUser, ...user } : user,
+          authUser: state.authUser
+            ? {
+                ...state.authUser,
+                ...user,
+                bio: user.bio ?? "",
+                customStatus: user.customStatus ?? "",
+              }
+            : {
+                ...user,
+                bio: user.bio ?? "",
+                customStatus: user.customStatus ?? "",
+              },
         }));
       }
     } catch (error) {
-      console.error("Fetch current user error:", error);
-      toast.error(error?.response?.data?.message || "Failed to load profile.");
+      if (!silent) {
+        console.error("Fetch current user error:", error);
+        toast.error(error?.response?.data?.message || "Failed to load profile.");
+      }
     } finally {
-      set({ isFetchingUser: false });
+      if (!silent) set({ isFetchingUser: false });
     }
   },
 
@@ -350,7 +363,22 @@ export const useAuthStore = create((set, get) => ({
       if (updated) {
         set((state) => ({
           authUser: state.authUser
-            ? { ...state.authUser, ...updated }
+            ? {
+                ...state.authUser,
+                ...updated,
+                bio:
+                  updated.bio !== undefined
+                    ? updated.bio
+                    : typeof data?.bio === "string"
+                      ? data.bio
+                      : state.authUser.bio,
+                customStatus:
+                  updated.customStatus !== undefined
+                    ? updated.customStatus
+                    : typeof data?.customStatus === "string"
+                      ? data.customStatus
+                      : state.authUser.customStatus,
+              }
             : updated,
         }));
       }
@@ -451,30 +479,62 @@ export const useAuthStore = create((set, get) => ({
   },
 
   blockUser: async (id) => {
+    const strId = String(id);
     try {
       const res = await axiosInstance.post(
-        `/users/${id}/block`,
+        `/users/${strId}/block`,
         {},
         { withCredentials: true },
       );
       const user = extractUser(res);
-      set((state) => ({
-        authUser:
-          user ||
-          (state.authUser
-            ? {
-                ...state.authUser,
-                blockedUsers: [
-                  ...new Set([
-                    ...(state.authUser.blockedUsers || []),
-                    String(id),
-                  ]),
-                ],
-              }
-            : null),
-      }));
+      set((state) => {
+        const nextPresence = { ...(state.presenceMap || {}) };
+        delete nextPresence[strId];
+        return {
+          authUser:
+            user ||
+            (state.authUser
+              ? {
+                  ...state.authUser,
+                  blockedUsers: [
+                    ...new Set([
+                      ...(state.authUser.blockedUsers || []),
+                      strId,
+                    ]),
+                  ],
+                  favorites: (state.authUser.favorites || []).filter(
+                    (f) => String(f) !== strId,
+                  ),
+                }
+              : null),
+          onlineUsers: state.onlineUsers.filter((u) => String(u) !== strId),
+          presenceMap: nextPresence,
+        };
+      });
       toast.success("User blocked.");
       await get().fetchBlockedUsers();
+      import("./useContactStore.js")
+        .then(({ useContactStore }) => {
+          useContactStore.getState().applyLocalBlockCleanup?.(strId);
+        })
+        .catch(() => {});
+      import("./useStoryStore.js")
+        .then(({ useStoryStore }) => {
+          useStoryStore.getState().removeUserFromFeed?.(strId);
+        })
+        .catch(() => {});
+      import("./useBadgeStore.js")
+        .then(({ useBadgeStore }) => {
+          useBadgeStore.getState().clearUserBadges?.(strId);
+        })
+        .catch(() => {});
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("chatty:relationship-invalidated", {
+            detail: { userId: strId, isBlockedByMe: true },
+          }),
+        );
+      }
       return true;
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to block user.");
@@ -483,12 +543,12 @@ export const useAuthStore = create((set, get) => ({
   },
 
   unblockUser: async (id) => {
+    const strId = String(id);
     try {
-      const res = await axiosInstance.delete(`/users/${id}/block`, {
+      const res = await axiosInstance.delete(`/users/${strId}/block`, {
         withCredentials: true,
       });
       const user = extractUser(res);
-      const strId = String(id);
       set((state) => ({
         authUser:
           user ||
@@ -506,6 +566,21 @@ export const useAuthStore = create((set, get) => ({
       }));
       toast.success("User unblocked.");
       await get().fetchBlockedUsers();
+      import("./useContactStore.js")
+        .then(({ useContactStore }) => {
+          useContactStore.getState().applyLocalUnblockCleanup?.(strId);
+        })
+        .catch(() => {});
+      import("./useChatStore.js")
+        .then(({ useChatStore }) => {
+          useChatStore.getState().getUsers?.({ silent: true });
+        })
+        .catch(() => {});
+      import("./useStoryStore.js")
+        .then(({ useStoryStore }) => {
+          useStoryStore.getState().fetchFeed?.();
+        })
+        .catch(() => {});
       return true;
     } catch (error) {
       toast.error(error?.response?.data?.message || "Failed to unblock user.");
@@ -800,17 +875,62 @@ export const useAuthStore = create((set, get) => ({
     );
 
     const handlePrivacyUpdate = (settings) => {
-      usePrivacyStore.getState().initFromUser(settings);
+      usePrivacyStore.getState().applyRemotePrivacy(settings);
     };
     socket.on("privacy:settings-updated", handlePrivacyUpdate);
     socket.on("privacy:update", handlePrivacyUpdate);
+    socket.on("privacy:updated", handlePrivacyUpdate);
+    socket.on("settings:updated", handlePrivacyUpdate);
+    socket.on("settings:sync", handlePrivacyUpdate);
+    socket.on("security:updated", (payload) => {
+      const chatLockEnabled = payload?.security?.chatLockEnabled;
+      if (typeof chatLockEnabled === "boolean") {
+        usePrivacyStore.getState().applyRemotePrivacy({
+          chatLockEnabled,
+          version: payload?.version,
+          updatedAt: payload?.updatedAt,
+        });
+      }
+    });
+
+    const handleBadgeVisibilityUpdate = (payload) => {
+      const authUid = get().authUser?._id ?? get().authUser?.id ?? null;
+      const eventUserId = payload?.userId ? String(payload.userId) : "";
+      const vis = payload?.badgeVisibility || payload?.visibility;
+      import("./useBadgeStore.js")
+        .then(({ useBadgeStore }) => {
+          useBadgeStore
+            .getState()
+            .handleRealtimeVisibilityUpdate?.(payload, authUid);
+        })
+        .catch(() => {});
+      if (
+        vis &&
+        (!eventUserId || !authUid || eventUserId === String(authUid))
+      ) {
+        usePrivacyStore.getState().applyRemotePrivacy({
+          badgeVisibility: vis,
+          version: payload?.version,
+          updatedAt: payload?.updatedAt,
+        });
+      }
+    };
+    socket.on("badge:visibility:updated", handleBadgeVisibilityUpdate);
+    socket.on("badge:visibility-updated", handleBadgeVisibilityUpdate);
 
     const handleNotificationsUpdate = (payload) => {
       useNotificationSettings.getState().handleSocketUpdate(payload);
     };
     socket.on("settings:notifications:updated", handleNotificationsUpdate);
     socket.on("connect", () => {
+      socket.emit("settings:subscribe");
       useNotificationSettings.getState().loadSettings();
+      import("./usePrivacyStore.js")
+        .then(({ usePrivacyStore }) => {
+          usePrivacyStore.getState().fetchPrivacy?.();
+        })
+        .catch(() => {});
+      get().fetchBlockedUsers?.();
       import("./usePlatformConfigStore.js")
         .then(({ usePlatformConfigStore }) => {
           usePlatformConfigStore.getState().fetchPublicConfig({ force: true });
@@ -818,22 +938,83 @@ export const useAuthStore = create((set, get) => ({
         .catch(() => {});
     });
 
-    socket.on("relationsUpdated", ({ blockedUsers, favorites }) => {
-      set((state) => ({
-        authUser: state.authUser
-          ? {
-              ...state.authUser,
-              ...(blockedUsers
-                ? { blockedUsers: blockedUsers.map(String) }
-                : {}),
-              ...(favorites ? { favorites: favorites.map(String) } : {}),
-            }
-          : state.authUser,
-      }));
+    const handleRelationsSync = ({ blockedUsers, favorites }) => {
+      const blockedSet = new Set(
+        Array.isArray(blockedUsers) ? blockedUsers.map(String) : [],
+      );
+      set((state) => {
+        const nextPresence = { ...(state.presenceMap || {}) };
+        for (const bid of blockedSet) {
+          delete nextPresence[bid];
+        }
+        return {
+          authUser: state.authUser
+            ? {
+                ...state.authUser,
+                ...(blockedUsers
+                  ? { blockedUsers: Array.from(blockedSet) }
+                  : {}),
+                ...(favorites ? { favorites: favorites.map(String) } : {}),
+              }
+            : state.authUser,
+          ...(blockedUsers
+            ? {
+                onlineUsers: state.onlineUsers.filter(
+                  (u) => !blockedSet.has(String(u)),
+                ),
+                presenceMap: nextPresence,
+              }
+            : {}),
+        };
+      });
       get().fetchBlockedUsers();
+      for (const bid of blockedSet) {
+        if (typeof window !== "undefined") {
+          window.dispatchEvent(
+            new CustomEvent("chatty:relationship-invalidated", {
+              detail: { userId: bid, isBlockedByMe: true },
+            }),
+          );
+        }
+      }
+    };
+    socket.on("relationsUpdated", handleRelationsSync);
+    socket.on("blocked-contacts:updated", handleRelationsSync);
+    socket.on("contact:relationship-invalidated", ({ userId }) => {
+      const uid = String(userId || "");
+      if (!uid) return;
+      set((state) => {
+        const nextPresence = { ...(state.presenceMap || {}) };
+        delete nextPresence[uid];
+        return {
+          onlineUsers: state.onlineUsers.filter((u) => String(u) !== uid),
+          presenceMap: nextPresence,
+        };
+      });
+      import("./useStoryStore.js")
+        .then(({ useStoryStore }) => {
+          useStoryStore.getState().removeUserFromFeed?.(uid);
+        })
+        .catch(() => {});
+      import("./useBadgeStore.js")
+        .then(({ useBadgeStore }) => {
+          useBadgeStore.getState().clearUserBadges?.(uid);
+        })
+        .catch(() => {});
+      if (typeof window !== "undefined") {
+        window.dispatchEvent(
+          new CustomEvent("chatty:relationship-invalidated", {
+            detail: { userId: uid, isBlockedByMe: false },
+          }),
+        );
+      }
     });
 
     socket.on("user:profile-updated", ({ userId }) => {
+      const meId = String(get().authUser?._id ?? get().authUser?.id ?? "");
+      if (meId && userId && String(userId) === meId) {
+        get().fetchCurrentUser({ silent: true });
+      }
       window.dispatchEvent(
         new CustomEvent("chatty:profile-updated", { detail: { userId } }),
       );
@@ -963,7 +1144,11 @@ export const useAuthStore = create((set, get) => ({
     socket.on("device:link_approved", (data) => {
       if (data?.requestId) {
         void e2eeManager
-          .consumeNewDeviceApproval(data.requestId, data.encryptedPayload)
+          .consumeNewDeviceApproval(
+            data.requestId,
+            data.encryptedPayload,
+            data.challengeNonce || null,
+          )
           .catch(() => {});
       }
       window.dispatchEvent(
@@ -1001,8 +1186,8 @@ export const useAuthStore = create((set, get) => ({
     });
 
     socket.on("device:revoked", (data) => {
-      if (data?.deviceId) {
-        e2eeManager.handleDeviceRevocation(data.deviceId);
+      if (!data?.deviceId || data.deviceId === getDeviceId()) {
+        void e2eeManager.handleDeviceRevocation(data?.deviceId || getDeviceId());
       }
       window.dispatchEvent(
         new CustomEvent("chatty:device-revoked", { detail: data }),

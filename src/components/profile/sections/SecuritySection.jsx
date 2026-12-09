@@ -1,3 +1,4 @@
+import { useState } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Fingerprint,
@@ -206,10 +207,52 @@ export default function SecuritySection({
   fetchSessions,
   revokingId,
   isRevokingOthers,
+  isUpdatingSessionLocation,
+  updateCurrentSessionLocation,
   onOpenRevokeSessionConfirm,
   onOpenRevokeOthersConfirm,
 }) {
+  const [locationStatus, setLocationStatus] = useState("Location not captured yet.");
   const sessionIdOf = (s) => String(s?.id ?? s?._id ?? "");
+
+  const requestBrowserLocation = () => {
+    if (typeof window === "undefined" || !window.isSecureContext) {
+      setLocationStatus("Location requires a secure HTTPS connection.");
+      return;
+    }
+    if (!navigator.geolocation) {
+      setLocationStatus("Location is unsupported in this browser.");
+      return;
+    }
+
+    setLocationStatus("Getting device location...");
+    navigator.geolocation.getCurrentPosition(
+      ({ coords, timestamp }) => {
+        void updateCurrentSessionLocation({
+          latitude: coords.latitude,
+          longitude: coords.longitude,
+          ...(Number.isFinite(coords.accuracy) ? { accuracy: coords.accuracy } : {}),
+          capturedAt: new Date(timestamp).toISOString(),
+          source: "browser",
+          permissionStatus: "granted",
+        }).then((updated) => {
+          setLocationStatus(
+            updated ? "Location updated." : "Location temporarily unavailable.",
+          );
+        });
+      },
+      (error) => {
+        setLocationStatus(
+          error.code === error.PERMISSION_DENIED
+            ? "Location permission denied. Allow access in your browser's site settings."
+            : error.code === error.POSITION_UNAVAILABLE
+              ? "Location temporarily unavailable. Check your device's location services."
+              : "Location temporarily unavailable. Try again.",
+        );
+      },
+      { enableHighAccuracy: false, maximumAge: 5 * 60 * 1000, timeout: 12000 },
+    );
+  };
 
   return (
     <div className="flex flex-1 flex-col gap-5 sm:gap-6">
@@ -572,10 +615,14 @@ export default function SecuritySection({
                       : Monitor;
                 const isRevoking = revokingId === sid;
 
+                const safeLocation = typeof session.location === "string"
+                  ? session.location.trim()
+                  : "";
                 const hasKnownLocation = Boolean(
-                  session.location &&
-                    session.location.trim() &&
-                    !session.location.toLowerCase().includes("unavailable"),
+                  safeLocation &&
+                    !/^(?:unknown(?:\s+location)?|location\s+unavailable|null|undefined|n\/a)$/i.test(safeLocation) &&
+                    !/(?:open\s*street\s*map|nominatim|place\s+name\s+by|contributors|api\s+(?:description|response|metadata)|https?:\/\/|[<>])/i.test(safeLocation) &&
+                    !/^(?:\{|\[)/.test(safeLocation),
                 );
 
                 const lastActiveText = session.current
@@ -632,10 +679,48 @@ export default function SecuritySection({
                       </p>
 
                       {/* Location: shown only when known/available */}
-                      {hasKnownLocation && (
+                      {hasKnownLocation ? (
                         <p className="flex items-center gap-1 text-[11px] sm:text-xs text-base-content/60 leading-tight">
                           <MapPin className="size-3 shrink-0 text-base-content/40" />
-                          <span className="truncate">{session.location}</span>
+                          <span className="truncate">
+                            {session.location}
+                          {session.locationSource === "ip" ? " · Approximate" : ""}
+                          </span>
+                        </p>
+                      ) : (
+                        <p className="flex items-center gap-1 text-[11px] sm:text-xs text-base-content/60 leading-tight">
+                          <MapPin className="size-3 shrink-0 text-base-content/40" />
+                          <span>{session.current && isUpdatingSessionLocation ? "Checking device location..." : "Location unavailable"}</span>
+                        </p>
+                      )}
+
+                      {session.current &&
+                        !isUpdatingSessionLocation &&
+                        locationStatus !== "Location not captured yet." && (
+                          <p className="text-[10px] leading-relaxed text-base-content/50">
+                            {locationStatus}
+                          </p>
+                        )}
+
+                      {session.current && (!hasKnownLocation || (session.locationSource !== "gps" && session.locationSource !== "browser")) && (
+                        <div className="flex flex-wrap items-center gap-2 pt-1">
+                          <p className="basis-full text-[10px] leading-relaxed text-base-content/50">
+                            If allowed, Chatty stores this session&apos;s coordinates and uses OpenStreetMap to resolve a place name. Coordinates are not shown in this list.
+                          </p>
+                          <button
+                            type="button"
+                            onClick={requestBrowserLocation}
+                            disabled={isUpdatingSessionLocation}
+                            className="min-h-[36px] rounded-lg border border-primary/20 bg-primary/5 px-2.5 py-1.5 text-[11px] font-semibold text-primary hover:bg-primary/10 disabled:opacity-60 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-primary"
+                          >
+                            {isUpdatingSessionLocation ? "Updating..." : "Add device location"}
+                          </button>
+                        </div>
+                      )}
+
+                      {hasKnownLocation && (session.locationSource === "gps" || session.locationSource === "browser") && (
+                        <p className="text-[10px] text-base-content/45">
+                          Map data © OpenStreetMap contributors
                         </p>
                       )}
                     </div>

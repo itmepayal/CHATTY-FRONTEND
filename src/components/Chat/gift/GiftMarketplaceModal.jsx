@@ -23,10 +23,8 @@ import {
 } from "lucide-react";
 import { useGiftStore } from "../../../store/useGiftStore.js";
 import { useAuthStore } from "../../../store/useAuthStore.js";
-import {
-  GIFTS as LOCAL_FALLBACK_GIFTS,
-  GIFT_CATEGORIES as LOCAL_CATEGORIES,
-} from "./giftData.js";
+import { useChatStore } from "../../../store/useChatStore.js";
+import { GIFT_CATEGORIES as LOCAL_CATEGORIES } from "./giftData.js";
 import GiftArtwork from "./GiftArtwork.jsx";
 import { getCategoryTheme, getRarityTheme } from "./giftUIHelpers.js";
 
@@ -46,8 +44,11 @@ const GiftMarketplaceModal = ({
   groupId = null,
   isGroup = false,
   parentMessageId = null,
+  asPage = false,
 }) => {
   const authUser = useAuthStore((state) => state.authUser);
+  const chatUsers = useChatStore((state) => state.users);
+  const getUsers = useChatStore((state) => state.getUsers);
   const isAdmin =
     authUser?.accountType === "admin" ||
     authUser?.role === "admin" ||
@@ -69,10 +70,22 @@ const GiftMarketplaceModal = ({
     minPrice,
     maxPrice,
     sortOption,
+    txFilter,
     selectedGift,
     loading,
     loadingMore,
+    walletLoading,
+    claimingBonus,
+    transactionsLoading,
+    transactionsLoadingMore,
+    historyLoading,
+    catalogError,
+    walletError,
+    transactionsError,
+    historyError,
     hasMore,
+    txHasMore,
+    txPage,
     totalGifts,
     activeTab,
     sending,
@@ -84,6 +97,7 @@ const GiftMarketplaceModal = ({
     setMinPrice,
     setMaxPrice,
     setSortOption,
+    setTxFilter,
     setSelectedGift,
     fetchCatalog,
     loadMoreCatalog,
@@ -102,9 +116,35 @@ const GiftMarketplaceModal = ({
   const [note, setNote] = useState("");
   const [isPreviewAnimating, setIsPreviewAnimating] = useState(false);
   const [showPreviewModal, setShowPreviewModal] = useState(false);
+  const [showConfirmModal, setShowConfirmModal] = useState(false);
+  const [selectedTxDetail, setSelectedTxDetail] = useState(null);
+  const [chosenRecipientId, setChosenRecipientId] = useState("");
   const [adminPriceInput, setAdminPriceInput] = useState("");
   const [isAdminEditingPrice, setIsAdminEditingPrice] = useState(false);
   const searchInputRef = useRef(null);
+
+  const needsRecipientPicker = !isGroup && !recipientId && !groupId;
+  const availableContacts = useMemo(
+    () =>
+      (Array.isArray(chatUsers) ? chatUsers : []).filter(
+        (u) => String(u?._id || u?.id || "") !== String(authUser?._id || authUser?.id || ""),
+      ),
+    [chatUsers, authUser],
+  );
+  const pickedRecipient = useMemo(
+    () =>
+      availableContacts.find(
+        (u) => String(u?._id || u?.id) === String(chosenRecipientId),
+      ) || null,
+    [availableContacts, chosenRecipientId],
+  );
+  const effectiveRecipientId = isGroup ? null : recipientId || chosenRecipientId || null;
+  const effectiveRecipientName = recipientId
+    ? recipientName
+    : pickedRecipient?.fullName || pickedRecipient?.username || "Select recipient";
+  const effectiveRecipientAvatar = recipientId
+    ? recipientAvatar
+    : pickedRecipient?.profilePic || pickedRecipient?.avatar?.url || "";
 
   // Load initial data on modal open
   useEffect(() => {
@@ -113,28 +153,41 @@ const GiftMarketplaceModal = ({
       fetchCatalog();
       fetchWallet();
       fetchFavorites();
+      if (needsRecipientPicker && availableContacts.length === 0) {
+        void getUsers?.({ silent: true });
+      }
     }
-  }, [isOpen, fetchCategories, fetchCatalog, fetchWallet, fetchFavorites]);
+  }, [
+    isOpen,
+    fetchCategories,
+    fetchCatalog,
+    fetchWallet,
+    fetchFavorites,
+    needsRecipientPicker,
+    availableContacts.length,
+    getUsers,
+  ]);
 
   // When switching tabs, load appropriate sub-records
   useEffect(() => {
     if (!isOpen) return;
-    if (activeTab === "wallet") fetchTransactions();
-    if (activeTab === "sent") fetchSentHistory();
-    if (activeTab === "received") fetchReceivedHistory();
+    if (activeTab === "wallet") fetchTransactions({ page: 1, type: txFilter });
+    if (activeTab === "sent") fetchSentHistory({ page: 1 });
+    if (activeTab === "received") fetchReceivedHistory({ page: 1 });
     if (activeTab === "favorites") fetchFavorites();
   }, [
     activeTab,
     isOpen,
+    txFilter,
     fetchTransactions,
     fetchSentHistory,
     fetchReceivedHistory,
     fetchFavorites,
   ]);
 
-  // Unified items list: backend catalog with instant local fallback
+  // Real backend catalog items only (never fall back to fake mock gifts)
   const sourceItems = useMemo(() => {
-    return catalog && catalog.length > 0 ? catalog : LOCAL_FALLBACK_GIFTS;
+    return Array.isArray(catalog) ? catalog : [];
   }, [catalog]);
 
   const sourceCategories = useMemo(() => {
@@ -269,20 +322,20 @@ const GiftMarketplaceModal = ({
 
   if (!isOpen) return null;
 
-  const currentBalance = wallet?.balance || 0;
+  const currentBalance =
+    typeof wallet?.balance === "number" ? wallet.balance : null;
   const targetGiftPrice = selectedGift?.coinPrice || 0;
-  const hasEnoughCoins = currentBalance >= targetGiftPrice;
+  const hasEnoughCoins =
+    currentBalance !== null && currentBalance >= targetGiftPrice;
+  const hasTarget = Boolean(isGroup ? groupId : effectiveRecipientId);
 
   const handleSend = async () => {
     if (!selectedGift || sending) return;
-
-    if (!hasEnoughCoins) {
-      return;
-    }
+    if (!hasTarget || !hasEnoughCoins) return;
 
     try {
       const res = await sendGift({
-        recipientId: isGroup ? null : recipientId,
+        recipientId: isGroup ? null : effectiveRecipientId,
         groupId: isGroup ? groupId : null,
         giftId: selectedGift._id || selectedGift.id || selectedGift.slug,
         giftSlug: selectedGift.slug || "",
@@ -296,9 +349,10 @@ const GiftMarketplaceModal = ({
       }
 
       setNote("");
+      setShowConfirmModal(false);
       setShowPreviewModal(false);
-      onClose();
-    } catch (_err) {
+      if (!asPage) onClose();
+    } catch {
       // Error handled by store toast
     }
   };
@@ -312,7 +366,9 @@ const GiftMarketplaceModal = ({
         newPrice,
       );
       setIsAdminEditingPrice(false);
-    } catch (_err) {}
+    } catch {
+      // Error handled by store toast
+    }
   };
 
   const selectedCategoryTheme = getCategoryTheme(selectedGift?.category);
@@ -320,25 +376,36 @@ const GiftMarketplaceModal = ({
 
   return (
     <AnimatePresence>
-      <div className="fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 select-none">
-        {/* Backdrop */}
-        <motion.div
-          initial={{ opacity: 0 }}
-          animate={{ opacity: 1 }}
-          exit={{ opacity: 0 }}
-          className="fixed inset-0 bg-black/60 dark:bg-black/75 backdrop-blur-md"
-          onClick={onClose}
-        />
+      <div
+        className={
+          asPage
+            ? "min-h-screen pt-20 pb-8 px-2 sm:px-6 flex justify-center bg-base-200/40"
+            : "fixed inset-0 z-50 flex items-center justify-center p-2 sm:p-4 select-none"
+        }
+      >
+        {!asPage && (
+          <motion.div
+            initial={{ opacity: 0 }}
+            animate={{ opacity: 1 }}
+            exit={{ opacity: 0 }}
+            className="fixed inset-0 bg-black/60 dark:bg-black/75 backdrop-blur-md"
+            onClick={onClose}
+          />
+        )}
 
-        {/* Modal Window Container (Theme-aware DaisyUI surface) */}
+        {/* Modal / Page Container (Theme-aware DaisyUI surface) */}
         <motion.div
-          initial={{ scale: 0.94, opacity: 0, y: 16 }}
+          initial={{ scale: asPage ? 1 : 0.94, opacity: 0, y: asPage ? 8 : 16 }}
           animate={{ scale: 1, opacity: 1, y: 0 }}
           exit={{ scale: 0.94, opacity: 0, y: 16 }}
           transition={{ type: "spring", stiffness: 350, damping: 28 }}
-          role="dialog"
-          aria-modal="true"
-          className="relative w-[94vw] max-w-6xl xl:max-w-7xl h-[92vh] max-h-[890px] rounded-3xl bg-base-100 text-base-content border border-base-300 shadow-2xl flex flex-col overflow-hidden"
+          role={asPage ? "region" : "dialog"}
+          aria-modal={!asPage}
+          className={
+            asPage
+              ? "relative w-full max-w-6xl xl:max-w-7xl min-h-[calc(100vh-7rem)] max-h-[calc(100vh-6.5rem)] rounded-3xl bg-base-100 text-base-content border border-base-300 shadow-xl flex flex-col overflow-hidden"
+              : "relative w-[94vw] max-w-6xl xl:max-w-7xl h-[92vh] max-h-[890px] rounded-3xl bg-base-100 text-base-content border border-base-300 shadow-2xl flex flex-col overflow-hidden"
+          }
         >
           {/* Header Bar */}
           <div className="flex items-center justify-between px-4 sm:px-6 py-3 sm:py-3.5 border-b border-base-300/80 bg-base-100/95 backdrop-blur-sm shrink-0">
@@ -356,19 +423,19 @@ const GiftMarketplaceModal = ({
                   <span className="hidden sm:inline text-base-content/30">•</span>
                   <div className="inline-flex items-center gap-1.5 text-base-content/80">
                     <span>Sending to:</span>
-                    {recipientAvatar ? (
+                    {effectiveRecipientAvatar ? (
                       <img
-                        src={recipientAvatar}
-                        alt={recipientName}
+                        src={effectiveRecipientAvatar}
+                        alt={effectiveRecipientName}
                         className="size-4 rounded-full object-cover inline-block border border-base-300"
                       />
                     ) : (
                       <div className="size-4 rounded-full bg-primary/20 border border-primary/40 text-[9px] flex items-center justify-center font-bold text-primary">
-                        {recipientName?.charAt(0) || "U"}
+                        {effectiveRecipientName?.charAt(0) || "U"}
                       </div>
                     )}
                     <span className="font-bold text-base-content">
-                      {recipientName}
+                      {effectiveRecipientName}
                     </span>
                   </div>
                 </div>
@@ -382,8 +449,14 @@ const GiftMarketplaceModal = ({
                 className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-2xl bg-amber-500/10 border border-amber-500/30 hover:bg-amber-500/20 transition-colors cursor-pointer text-xs font-black text-amber-500 shadow-xs"
                 title="Click to view wallet & transactions"
               >
-                <Coins className="size-4 text-amber-500 animate-spin-slow" />
-                <span>{currentBalance.toLocaleString()} Coins</span>
+                <Coins className="size-4 text-amber-500" />
+                <span>
+                  {walletLoading && currentBalance === null
+                    ? "Loading..."
+                    : currentBalance === null
+                      ? "Wallet unavailable"
+                      : `${currentBalance.toLocaleString()} ${wallet?.currency || "Coins"}`}
+                </span>
               </div>
 
               {wallet?.canClaimDailyBonus && (
@@ -647,12 +720,28 @@ const GiftMarketplaceModal = ({
 
               {/* Gifts Grid Container (5 cols desktop, 4 cols tablet, 2 cols mobile) */}
               <div className="flex-1 overflow-y-auto p-3 sm:p-4 min-h-[240px] bg-base-100">
-                {loading ? (
+                {loading && sourceItems.length === 0 ? (
                   <div className="flex flex-col items-center justify-center h-52 gap-3">
                     <span className="loading loading-spinner loading-md text-primary" />
                     <span className="text-xs text-base-content/60 font-medium">
                       Loading gift catalog...
                     </span>
+                  </div>
+                ) : catalogError && sourceItems.length === 0 ? (
+                  <div className="flex flex-col items-center justify-center h-52 text-center p-6 text-base-content/70 gap-2">
+                    <AlertCircle className="size-9 text-error" />
+                    <p className="text-sm font-semibold text-base-content">
+                      Unable to load gift catalog
+                    </p>
+                    <p className="text-xs text-base-content/60">{catalogError}</p>
+                    <button
+                      type="button"
+                      onClick={() => void fetchCatalog()}
+                      className="btn btn-primary btn-xs rounded-xl mt-1 font-bold gap-1"
+                    >
+                      <RotateCcw className="size-3" />
+                      Retry
+                    </button>
                   </div>
                 ) : filteredGifts.length === 0 ? (
                   <div className="flex flex-col items-center justify-center h-52 text-center p-6 text-base-content/60">
@@ -661,7 +750,7 @@ const GiftMarketplaceModal = ({
                       No gifts match your filters
                     </p>
                     <p className="text-xs mt-1">
-                      Try resetting filters to view all 600 unique gifts.
+                      Try resetting filters to browse available gifts.
                     </p>
                     <button
                       type="button"
@@ -912,14 +1001,20 @@ const GiftMarketplaceModal = ({
                         </div>
                         <div
                           className={`text-xs font-bold ${
-                            hasEnoughCoins
-                              ? "text-emerald-500"
-                              : "text-rose-500"
+                            currentBalance === null
+                              ? "text-base-content/60"
+                              : hasEnoughCoins
+                                ? "text-emerald-500"
+                                : "text-rose-500"
                           }`}
                         >
-                          {hasEnoughCoins
-                            ? `${(currentBalance - targetGiftPrice).toLocaleString()} Coins`
-                            : "Insufficient Coins"}
+                          {currentBalance === null
+                            ? walletLoading
+                              ? "Checking balance..."
+                              : "Balance unavailable"
+                            : hasEnoughCoins
+                              ? `${(currentBalance - targetGiftPrice).toLocaleString()} Coins`
+                              : "Insufficient Coins"}
                         </div>
                       </div>
 
@@ -929,15 +1024,15 @@ const GiftMarketplaceModal = ({
                           onClick={onClose}
                           className="btn btn-ghost btn-xs sm:btn-sm rounded-xl text-xs text-base-content/60 hover:text-base-content"
                         >
-                          Cancel
+                          {asPage ? "Back to Chats" : "Cancel"}
                         </button>
                         <motion.button
                           type="button"
                           whileTap={{ scale: 0.95 }}
-                          disabled={sending || !hasEnoughCoins}
-                          onClick={handleSend}
+                          disabled={sending || !hasEnoughCoins || !hasTarget}
+                          onClick={() => setShowConfirmModal(true)}
                           className={`btn btn-primary btn-xs sm:btn-sm rounded-xl px-5 text-xs font-bold text-primary-content gap-1.5 shadow-md shadow-primary/25 cursor-pointer ${
-                            !hasEnoughCoins ? "btn-disabled opacity-50" : ""
+                            !hasEnoughCoins || !hasTarget ? "btn-disabled opacity-50" : ""
                           }`}
                         >
                           {sending ? (
@@ -953,6 +1048,38 @@ const GiftMarketplaceModal = ({
                     </div>
                   </div>
 
+                  {needsRecipientPicker && (
+                    <div className="flex flex-col sm:flex-row sm:items-center gap-2">
+                      <label
+                        htmlFor="gift-recipient-select"
+                        className="text-[11px] font-semibold text-base-content/75 shrink-0"
+                      >
+                        Send to Contact:
+                      </label>
+                      <select
+                        id="gift-recipient-select"
+                        value={chosenRecipientId}
+                        onChange={(e) => setChosenRecipientId(e.target.value)}
+                        className="select select-bordered select-xs sm:select-sm flex-1 bg-base-200/70 text-xs"
+                      >
+                        <option value="">
+                          {availableContacts.length
+                            ? "Select a contact to send this gift..."
+                            : "No contacts available"}
+                        </option>
+                        {availableContacts.map((c) => {
+                          const cid = String(c._id || c.id);
+                          return (
+                            <option key={cid} value={cid}>
+                              {c.fullName || c.username || "User"}
+                              {c.username ? ` (@${c.username})` : ""}
+                            </option>
+                          );
+                        })}
+                      </select>
+                    </div>
+                  )}
+
                   {/* Center: Optional Personal Greeting Input */}
                   <div className="relative">
                     <input
@@ -961,12 +1088,12 @@ const GiftMarketplaceModal = ({
                       value={note}
                       onChange={(e) => setNote(e.target.value)}
                       onKeyDown={(e) => {
-                        if (e.key === "Enter" && !e.shiftKey) {
+                        if (e.key === "Enter" && !e.shiftKey && hasEnoughCoins && hasTarget) {
                           e.preventDefault();
-                          handleSend();
+                          setShowConfirmModal(true);
                         }
                       }}
-                      placeholder={`Add a warm personal greeting or note to ${recipientName} (optional)...`}
+                      placeholder={`Add a warm personal greeting or note to ${effectiveRecipientName} (optional)...`}
                       className="w-full px-3.5 py-1.5 sm:py-2 rounded-xl text-xs bg-base-200/60 border border-base-300/80 text-base-content placeholder:text-base-content/40 focus:bg-base-100 focus:outline-none focus:border-primary focus:ring-1 focus:ring-primary/20 pr-14"
                     />
                     <span className="absolute right-3 top-1/2 -translate-y-1/2 text-[10px] text-base-content/40 font-mono">
@@ -974,7 +1101,7 @@ const GiftMarketplaceModal = ({
                     </span>
                   </div>
 
-                  {!hasEnoughCoins && (
+                  {currentBalance !== null && !hasEnoughCoins && (
                     <div className="text-xs text-rose-500 font-medium flex items-center justify-between">
                       <div className="flex items-center gap-1.5">
                         <AlertCircle className="size-4 shrink-0" />
@@ -987,9 +1114,10 @@ const GiftMarketplaceModal = ({
                         <button
                           type="button"
                           onClick={claimDailyBonus}
+                          disabled={claimingBonus}
                           className="btn btn-xs rounded-lg bg-amber-500 text-slate-950 font-bold ml-2"
                         >
-                          Claim +100 Bonus
+                          {claimingBonus ? "Claiming..." : "Claim +100 Bonus"}
                         </button>
                       )}
                     </div>
@@ -1089,100 +1217,216 @@ const GiftMarketplaceModal = ({
           {/* TAB 3: MY WALLET & TRANSACTIONS */}
           {activeTab === "wallet" && (
             <div className="flex-1 overflow-y-auto p-4 sm:p-6 space-y-4 bg-base-100">
-              {/* Balance Card */}
-              <div className="p-6 rounded-3xl bg-gradient-to-r from-amber-500/15 via-orange-500/10 to-primary/15 border border-amber-500/30 shadow-md flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
-                <div>
-                  <div className="text-xs uppercase font-black tracking-wider text-amber-500 flex items-center gap-1.5">
-                    <Coins className="size-4" />
-                    Available Coin Balance
-                  </div>
-                  <div className="text-3xl sm:text-4xl font-black mt-1 text-base-content">
-                    {currentBalance.toLocaleString()}{" "}
-                    <span className="text-lg font-bold text-amber-500/80">
-                      Coins
-                    </span>
-                  </div>
-                  <div className="text-xs text-base-content/60 mt-1 flex items-center gap-3">
-                    <span>Total Spent: {wallet?.totalSpent || 0} 🪙</span>
-                    <span>•</span>
-                    <span>Total Received: {wallet?.totalReceived || 0} 🪙</span>
-                  </div>
+              {walletLoading && !wallet ? (
+                <div className="flex flex-col items-center justify-center py-12 gap-2 text-xs text-base-content/60">
+                  <span className="loading loading-spinner loading-md text-primary" />
+                  <span>Loading wallet balance...</span>
                 </div>
-
-                <div className="flex flex-col gap-1.5 w-full sm:w-auto">
+              ) : walletError && !wallet ? (
+                <div className="p-5 rounded-2xl border border-error/30 bg-error/10 flex flex-col sm:flex-row sm:items-center justify-between gap-3 text-xs text-error">
+                  <span>{walletError}</span>
                   <button
                     type="button"
-                    onClick={claimDailyBonus}
-                    disabled={!wallet?.canClaimDailyBonus}
-                    className={`btn btn-warning btn-sm rounded-2xl font-bold shadow-md gap-1.5 ${
-                      !wallet?.canClaimDailyBonus
-                        ? "btn-disabled opacity-60"
-                        : ""
-                    }`}
+                    onClick={() => void fetchWallet()}
+                    className="btn btn-xs btn-outline btn-error self-start sm:self-auto"
                   >
-                    <Sparkles className="size-4" />
-                    {wallet?.canClaimDailyBonus
-                      ? "Claim +100 Free Daily Coins"
-                      : "Daily Bonus Claimed"}
+                    Retry
                   </button>
-                  {!wallet?.canClaimDailyBonus &&
-                    wallet?.nextClaimAvailableAt && (
-                      <span className="text-[10px] text-base-content/50 text-center">
-                        Next claim available in 24h
-                      </span>
-                    )}
                 </div>
-              </div>
+              ) : (
+                <>
+                  {/* Balance Card */}
+                  <div className="p-5 sm:p-6 rounded-3xl bg-gradient-to-r from-amber-500/15 via-orange-500/10 to-primary/15 border border-amber-500/30 shadow-md flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
+                    <div className="space-y-1.5">
+                      <div className="text-xs uppercase font-black tracking-wider text-amber-500 flex items-center gap-1.5">
+                        <Coins className="size-4" />
+                        Available Balance ({wallet?.currency || "Coins"})
+                      </div>
+                      <div className="text-3xl sm:text-4xl font-black text-base-content">
+                        {(wallet?.availableBalance ?? wallet?.balance ?? 0).toLocaleString()}{" "}
+                        <span className="text-lg font-bold text-amber-500/80">
+                          {wallet?.currency || "Coins"}
+                        </span>
+                      </div>
+                      <div className="text-xs text-base-content/70 flex flex-wrap items-center gap-x-3 gap-y-1">
+                        <span>Total Credits: {(wallet?.totalCredits ?? wallet?.totalReceived ?? 0).toLocaleString()}</span>
+                        <span>•</span>
+                        <span>Total Debits: {(wallet?.totalDebits ?? wallet?.totalSpent ?? 0).toLocaleString()}</span>
+                        <span>•</span>
+                        <span>Gift Credits: {(wallet?.totalReceived ?? 0).toLocaleString()}</span>
+                      </div>
+                    </div>
 
-              {/* Transactions History Header */}
-              <div className="pt-2">
-                <h4 className="text-sm font-bold text-base-content mb-2.5 flex items-center gap-1.5">
-                  <History className="size-4 text-primary" />
-                  Recent Coin Transactions
-                </h4>
+                    <div className="flex flex-col gap-1.5 w-full sm:w-auto">
+                      <button
+                        type="button"
+                        onClick={claimDailyBonus}
+                        disabled={!wallet?.canClaimDailyBonus || claimingBonus}
+                        className={`btn btn-warning btn-sm rounded-2xl font-bold shadow-md gap-1.5 ${
+                          !wallet?.canClaimDailyBonus || claimingBonus
+                            ? "btn-disabled opacity-60"
+                            : ""
+                        }`}
+                      >
+                        <Sparkles className="size-4" />
+                        {claimingBonus
+                          ? "Claiming..."
+                          : wallet?.canClaimDailyBonus
+                            ? "Claim +100 Free Daily Coins"
+                            : "Daily Bonus Claimed"}
+                      </button>
+                      {!wallet?.canClaimDailyBonus &&
+                        wallet?.nextClaimAvailableAt && (
+                          <span className="text-[10px] text-base-content/55 text-center">
+                            Next claim: {new Date(wallet.nextClaimAvailableAt).toLocaleString()}
+                          </span>
+                        )}
+                    </div>
+                  </div>
 
-                {transactions.length === 0 ? (
+                  {/* Honest Recharge Status Card */}
+                  <div className="rounded-2xl border border-base-300 bg-base-200/40 px-4 py-3 flex flex-col sm:flex-row sm:items-center justify-between gap-2 text-xs">
+                    <div>
+                      <p className="font-semibold text-base-content">
+                        Paid Coin Recharge Not Enabled
+                      </p>
+                      <p className="text-base-content/60">
+                        Paid payment orders are not integrated yet. Earn Coins via the Daily Bonus, received gifts, and verified admin credits.
+                      </p>
+                    </div>
+                    <span className="badge badge-outline badge-xs shrink-0">
+                      Coins Only
+                    </span>
+                  </div>
+                </>
+              )}
+
+              {/* Transactions History Header & Filters */}
+              <div className="pt-2 space-y-3">
+                <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+                  <h4 className="text-sm font-bold text-base-content flex items-center gap-1.5">
+                    <History className="size-4 text-primary" />
+                    Transactions
+                  </h4>
+                  <div className="flex flex-wrap gap-1.5">
+                    {[
+                      { id: "all", label: "All" },
+                      { id: "credits", label: "Credits" },
+                      { id: "debits", label: "Debits" },
+                      { id: "gift_sent", label: "Purchases" },
+                      { id: "bonus", label: "Bonuses" },
+                      { id: "refund", label: "Refunds" },
+                    ].map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => {
+                          setTxFilter(opt.id);
+                          void fetchTransactions({ page: 1, type: opt.id });
+                        }}
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors ${
+                          txFilter === opt.id
+                            ? "bg-primary text-primary-content"
+                            : "bg-base-200 text-base-content/70 hover:bg-base-300"
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                {transactionsLoading && transactions.length === 0 ? (
+                  <div className="flex items-center justify-center gap-2 py-8 text-xs text-base-content/60">
+                    <span className="loading loading-spinner loading-sm text-primary" />
+                    <span>Loading transactions...</span>
+                  </div>
+                ) : transactionsError && transactions.length === 0 ? (
+                  <div className="p-4 rounded-2xl border border-error/30 bg-error/10 flex items-center justify-between gap-3 text-xs text-error">
+                    <span>{transactionsError}</span>
+                    <button
+                      type="button"
+                      onClick={() => void fetchTransactions({ page: 1, type: txFilter })}
+                      className="btn btn-xs btn-outline btn-error"
+                    >
+                      Retry
+                    </button>
+                  </div>
+                ) : transactions.length === 0 ? (
                   <div className="p-8 text-center text-xs text-base-content/60 border border-base-300 rounded-2xl bg-base-200/40">
-                    No transactions recorded yet.
+                    No transactions found for this filter.
                   </div>
                 ) : (
                   <div className="space-y-2">
-                    {transactions.map((t) => (
-                      <div
-                        key={t.id || t._id}
-                        className="flex items-center justify-between p-3.5 rounded-2xl border border-base-300 bg-base-200/50 text-xs text-base-content"
-                      >
-                        <div className="flex items-center gap-3">
-                          <span className="text-2xl">{t.giftIcon || "🪙"}</span>
-                          <div>
-                            <div className="font-bold text-base-content capitalize">
-                              {t.giftName || t.type?.replace("_", " ")}
-                            </div>
-                            <div className="text-[10px] text-base-content/60">
-                              {new Date(t.createdAt).toLocaleString()}
+                    {transactions.map((t) => {
+                      const isCredit = ["gift_received", "bonus", "admin_credit", "refund"].includes(t.type);
+                      const statusTone =
+                        t.status === "failed"
+                          ? "badge-error"
+                          : t.status === "pending"
+                            ? "badge-warning"
+                            : t.status === "refunded"
+                              ? "badge-info"
+                              : "badge-success";
+                      return (
+                        <button
+                          key={t.id || t._id}
+                          type="button"
+                          onClick={() => setSelectedTxDetail(t)}
+                          className="w-full text-left flex items-center justify-between p-3.5 rounded-2xl border border-base-300 bg-base-200/50 hover:bg-base-200 text-xs text-base-content transition-colors"
+                        >
+                          <div className="flex items-center gap-3 min-w-0">
+                            <span className="text-2xl shrink-0">{t.giftIcon || "🪙"}</span>
+                            <div className="min-w-0">
+                              <div className="font-bold text-base-content capitalize flex items-center gap-2 flex-wrap">
+                                <span className="truncate">
+                                  {t.giftName || t.type?.replace(/_/g, " ")}
+                                </span>
+                                <span className={`badge badge-xs ${statusTone}`}>
+                                  {t.status || "completed"}
+                                </span>
+                              </div>
+                              <div className="text-[10px] text-base-content/60 truncate">
+                                {new Date(t.createdAt).toLocaleString()}
+                                {t.reference ? ` · ${t.reference}` : ""}
+                              </div>
                             </div>
                           </div>
-                        </div>
 
-                        <div className="text-right">
-                          <span
-                            className={`font-black text-sm ${
-                              t.type === "gift_sent"
-                                ? "text-rose-500"
-                                : "text-emerald-500"
-                            }`}
-                          >
-                            {t.type === "gift_sent"
-                              ? `-${t.amount}`
-                              : `+${t.amount}`}{" "}
-                            🪙
-                          </span>
-                          <div className="text-[10px] text-base-content/50">
-                            Bal: {t.balanceAfter}
+                          <div className="text-right shrink-0 ml-2">
+                            <span
+                              className={`font-black text-sm ${
+                                isCredit ? "text-emerald-500" : "text-rose-500"
+                              }`}
+                            >
+                              {isCredit ? `+${t.amount}` : `-${t.amount}`} 🪙
+                            </span>
+                            <div className="text-[10px] text-base-content/55">
+                              Bal: {t.balanceAfter}
+                            </div>
                           </div>
-                        </div>
+                        </button>
+                      );
+                    })}
+
+                    {txHasMore && (
+                      <div className="pt-2 text-center">
+                        <button
+                          type="button"
+                          disabled={transactionsLoadingMore}
+                          onClick={() =>
+                            void fetchTransactions({
+                              page: txPage + 1,
+                              append: true,
+                              type: txFilter,
+                            })
+                          }
+                          className="btn btn-sm btn-ghost border border-base-300 rounded-xl text-xs"
+                        >
+                          {transactionsLoadingMore ? "Loading..." : "Load More Transactions"}
+                        </button>
                       </div>
-                    ))}
+                    )}
                   </div>
                 )}
               </div>
@@ -1196,9 +1440,25 @@ const GiftMarketplaceModal = ({
                 <Send className="size-4 text-primary" />
                 Gifts You Have Sent
               </h4>
-              {sentHistory.length === 0 ? (
+              {historyLoading && sentHistory.length === 0 ? (
+                <div className="flex items-center justify-center gap-2 py-10 text-xs text-base-content/60">
+                  <span className="loading loading-spinner loading-sm text-primary" />
+                  <span>Loading sent gifts...</span>
+                </div>
+              ) : historyError && sentHistory.length === 0 ? (
+                <div className="p-4 rounded-2xl border border-error/30 bg-error/10 flex items-center justify-between gap-3 text-xs text-error">
+                  <span>{historyError}</span>
+                  <button
+                    type="button"
+                    onClick={() => void fetchSentHistory({ page: 1 })}
+                    className="btn btn-xs btn-outline btn-error"
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : sentHistory.length === 0 ? (
                 <div className="p-10 text-center text-xs text-base-content/60 border border-base-300 rounded-2xl bg-base-200/40">
-                  You haven't sent any gifts yet. Browse the store to send your
+                  You haven&apos;t sent any gifts yet. Browse the store to send your
                   first gift!
                 </div>
               ) : (
@@ -1246,7 +1506,23 @@ const GiftMarketplaceModal = ({
                 <Gift className="size-4 text-primary" />
                 Gifts You Have Received
               </h4>
-              {receivedHistory.length === 0 ? (
+              {historyLoading && receivedHistory.length === 0 ? (
+                <div className="flex items-center justify-center gap-2 py-10 text-xs text-base-content/60">
+                  <span className="loading loading-spinner loading-sm text-primary" />
+                  <span>Loading received gifts...</span>
+                </div>
+              ) : historyError && receivedHistory.length === 0 ? (
+                <div className="p-4 rounded-2xl border border-error/30 bg-error/10 flex items-center justify-between gap-3 text-xs text-error">
+                  <span>{historyError}</span>
+                  <button
+                    type="button"
+                    onClick={() => void fetchReceivedHistory({ page: 1 })}
+                    className="btn btn-xs btn-outline btn-error"
+                  >
+                    Retry
+                  </button>
+                </div>
+              ) : receivedHistory.length === 0 ? (
                 <div className="p-10 text-center text-xs text-base-content/60 border border-base-300 rounded-2xl bg-base-200/40">
                   No gifts received yet. Your friends can surprise you with
                   gifts from the store!
@@ -1357,8 +1633,11 @@ const GiftMarketplaceModal = ({
                 </button>
                 <button
                   type="button"
-                  disabled={!hasEnoughCoins || sending}
-                  onClick={handleSend}
+                  disabled={!hasEnoughCoins || !hasTarget || sending}
+                  onClick={() => {
+                    setShowPreviewModal(false);
+                    setShowConfirmModal(true);
+                  }}
                   className="btn btn-sm btn-primary flex-1 rounded-xl font-bold gap-1 shadow-md text-primary-content"
                 >
                   <Send className="size-3.5" />
@@ -1366,6 +1645,159 @@ const GiftMarketplaceModal = ({
                 </button>
               </div>
             </motion.div>
+          </div>
+        )}
+
+        {/* Purchase Confirmation Modal */}
+        {showConfirmModal && selectedGift && (
+          <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
+            <div
+              className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+              onClick={() => !sending && setShowConfirmModal(false)}
+            />
+            <div
+              role="dialog"
+              aria-modal="true"
+              className="relative z-10 w-full max-w-sm rounded-3xl bg-base-100 border border-base-300 p-6 shadow-2xl space-y-4 text-base-content"
+            >
+              <div className="flex items-center gap-3">
+                <div className="size-14 rounded-2xl bg-base-200 border border-base-300 flex items-center justify-center p-2 shrink-0">
+                  <GiftArtwork
+                    gift={selectedGift}
+                    className="w-full h-full"
+                    imgClassName="max-h-full max-w-full object-contain"
+                    fallbackSize="text-3xl"
+                  />
+                </div>
+                <div className="min-w-0">
+                  <h4 className="font-bold text-base truncate">Confirm Gift Send</h4>
+                  <p className="text-xs text-base-content/65 truncate">
+                    {selectedGift.name} to {effectiveRecipientName}
+                  </p>
+                </div>
+              </div>
+              <dl className="space-y-1.5 text-xs border-y border-base-200 py-3">
+                <div className="flex justify-between">
+                  <dt className="text-base-content/60">Gift Price</dt>
+                  <dd className="font-bold text-amber-500">{targetGiftPrice} Coins</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-base-content/60">Current Balance</dt>
+                  <dd className="font-semibold">{currentBalance ?? "—"} Coins</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-base-content/60">Balance After</dt>
+                  <dd className="font-bold text-emerald-500">
+                    {currentBalance !== null
+                      ? `${Math.max(0, currentBalance - targetGiftPrice)} Coins`
+                      : "—"}
+                  </dd>
+                </div>
+              </dl>
+              <div className="flex justify-end gap-2">
+                <button
+                  type="button"
+                  disabled={sending}
+                  onClick={() => setShowConfirmModal(false)}
+                  className="btn btn-sm btn-ghost rounded-xl"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  disabled={sending || !hasEnoughCoins || !hasTarget}
+                  onClick={() => void handleSend()}
+                  className="btn btn-sm btn-primary rounded-xl font-bold gap-1.5"
+                >
+                  {sending ? (
+                    <span className="loading loading-spinner loading-xs" />
+                  ) : (
+                    <Send className="size-3.5" />
+                  )}
+                  {sending ? "Sending..." : "Confirm & Send"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Transaction Detail Modal */}
+        {selectedTxDetail && (
+          <div className="fixed inset-0 z-[70] flex items-center justify-center p-4">
+            <div
+              className="absolute inset-0 bg-black/60 backdrop-blur-sm"
+              onClick={() => setSelectedTxDetail(null)}
+            />
+            <div
+              role="dialog"
+              aria-modal="true"
+              className="relative z-10 w-full max-w-sm rounded-3xl bg-base-100 border border-base-300 p-6 shadow-2xl space-y-4 text-base-content"
+            >
+              <div className="flex items-start justify-between gap-2">
+                <div>
+                  <h4 className="font-bold text-base capitalize">
+                    {selectedTxDetail.giftName || selectedTxDetail.type?.replace(/_/g, " ")}
+                  </h4>
+                  <p className="text-xs text-base-content/60">
+                    {selectedTxDetail.reference || selectedTxDetail.id}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setSelectedTxDetail(null)}
+                  className="btn btn-ghost btn-xs btn-circle"
+                >
+                  <X className="size-4" />
+                </button>
+              </div>
+              <dl className="space-y-2 text-xs border-y border-base-200 py-3">
+                <div className="flex justify-between">
+                  <dt className="text-base-content/60">Status</dt>
+                  <dd className="font-semibold capitalize">{selectedTxDetail.status || "completed"}</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-base-content/60">Amount</dt>
+                  <dd className="font-bold">{selectedTxDetail.amount} Coins</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-base-content/60">Balance After</dt>
+                  <dd className="font-semibold">{selectedTxDetail.balanceAfter} Coins</dd>
+                </div>
+                <div className="flex justify-between">
+                  <dt className="text-base-content/60">Date</dt>
+                  <dd className="font-medium">
+                    {new Date(selectedTxDetail.createdAt).toLocaleString()}
+                  </dd>
+                </div>
+                {selectedTxDetail.sender?.fullName && (
+                  <div className="flex justify-between">
+                    <dt className="text-base-content/60">Sender</dt>
+                    <dd className="font-medium">{selectedTxDetail.sender.fullName}</dd>
+                  </div>
+                )}
+                {selectedTxDetail.recipient?.fullName && (
+                  <div className="flex justify-between">
+                    <dt className="text-base-content/60">Recipient</dt>
+                    <dd className="font-medium">{selectedTxDetail.recipient.fullName}</dd>
+                  </div>
+                )}
+                {selectedTxDetail.metadata?.reason && (
+                  <div className="flex justify-between gap-3">
+                    <dt className="text-base-content/60">Note</dt>
+                    <dd className="font-medium text-right">{selectedTxDetail.metadata.reason}</dd>
+                  </div>
+                )}
+              </dl>
+              <div className="flex justify-end">
+                <button
+                  type="button"
+                  onClick={() => setSelectedTxDetail(null)}
+                  className="btn btn-sm btn-primary rounded-xl"
+                >
+                  Close
+                </button>
+              </div>
+            </div>
           </div>
         )}
       </div>

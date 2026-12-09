@@ -106,7 +106,9 @@ axiosInstance.interceptors.response.use(
 
     if (error.response?.status === 423) {
       let chatId = null;
-      const matchMsg = error.config?.url?.match(/\/messages\/([a-f0-9]{24})/i);
+      const matchMsg = error.config?.url?.match(
+        /\/messages\/(?:(?:search|pinned|disappearing|seen|thread|schedule|location)\/)?([a-f0-9]{24})/i,
+      );
       const matchGrp = error.config?.url?.match(/\/groups\/([a-f0-9]{24})/i);
       if (matchMsg) chatId = matchMsg[1];
       else if (matchGrp) chatId = matchGrp[1];

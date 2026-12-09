@@ -17,6 +17,7 @@ import { customToast as toast } from "../../toast/customToastService";
 
 const TIMEOUT_OPTIONS = [
   { value: "immediately", label: "Immediately" },
+  { value: "30s", label: "30 sec" },
   { value: "1m", label: "1 min" },
   { value: "5m", label: "5 mins" },
   { value: "15m", label: "15 mins" },

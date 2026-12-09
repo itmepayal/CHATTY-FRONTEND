@@ -12,6 +12,7 @@ import {
 import { ActionButton, Stat } from "./UserInfoUI.jsx";
 import BadgePill from "../../badges/BadgePill.jsx";
 import { useCallingEnabled } from "../../../hooks/useCallingEnabled";
+import { useBadgeStore } from "../../../store/useBadgeStore.js";
 import CallFeatureIcon from "../../Call/common/CallFeatureIcon.jsx";
 
 export const UserInfoProfileHeader = ({
@@ -46,6 +47,13 @@ export const UserInfoProfileHeader = ({
     tooltip: callingTooltip,
   } = useCallingEnabled();
   const effectiveCanCall = canCall && isCallingEnabled;
+  const userKey = String(targetUser?._id || targetUser?.id || "");
+  const liveUserBadgeData = useBadgeStore((s) => (userKey ? s.userBadgesMap[userKey] : undefined));
+  const displayedFeaturedBadge = liveUserBadgeData
+    ? liveUserBadgeData.visibility === "hidden"
+      ? null
+      : liveUserBadgeData.featuredBadge
+    : targetUser.featuredBadge;
   return (
     <>
       {/* SECTION A: PROFILE HEADER */}
@@ -93,8 +101,8 @@ export const UserInfoProfileHeader = ({
           <h3 className="text-lg font-bold [overflow-wrap:anywhere]">
             {targetUser.fullName}
           </h3>
-          {targetUser.featuredBadge && (
-            <BadgePill badge={targetUser.featuredBadge} size="sm" />
+          {displayedFeaturedBadge && (
+            <BadgePill badge={displayedFeaturedBadge} size="sm" />
           )}
         </div>
         {targetUser.username && (

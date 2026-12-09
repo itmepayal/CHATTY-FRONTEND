@@ -8,11 +8,15 @@ import {
   ShieldCheck,
   Loader2,
   AlertTriangle,
+  Pencil,
+  Info,
+  X,
 } from "lucide-react";
 import SettingsCard from "../settings/common/SettingsCard";
 import {
   getTrustedDevicesApi,
   removeTrustedDeviceApi,
+  renameDeviceApi,
 } from "../../lib/e2ee/e2ee.api.js";
 import { getDeviceId } from "../../lib/e2ee/e2eeDevice.js";
 import { e2eeManager } from "../../lib/e2ee/e2eeManager.js";
@@ -74,6 +78,54 @@ export function TrustedDevicesSection() {
   const [error, setError] = useState(null);
   const [confirmTarget, setConfirmTarget] = useState(null);
   const [removingId, setRemovingId] = useState(null);
+  const [detailTarget, setDetailTarget] = useState(null);
+  const [renameTarget, setRenameTarget] = useState(null);
+  const [renameInput, setRenameInput] = useState("");
+  const [renaming, setRenaming] = useState(false);
+
+  const openRenameModal = (device) => {
+    const meta = parsePlatformDisplay(device);
+    setRenameTarget(device);
+    setRenameInput(
+      device.deviceName || device.name || `${meta.browser} on ${meta.os}`,
+    );
+  };
+
+  const handleSaveRename = async (e) => {
+    e?.preventDefault();
+    if (!renameTarget || renaming) return;
+    const clean = renameInput.trim();
+    if (!clean) {
+      customToast.error("Enter a valid device name.");
+      return;
+    }
+    setRenaming(true);
+    try {
+      await renameDeviceApi(renameTarget.deviceId, clean);
+      setDevices((prev) =>
+        prev.map((d) =>
+          d.deviceId === renameTarget.deviceId
+            ? { ...d, deviceName: clean, name: clean }
+            : d,
+        ),
+      );
+      setDetailTarget((prev) =>
+        prev && prev.deviceId === renameTarget.deviceId
+          ? { ...prev, deviceName: clean, name: clean }
+          : prev,
+      );
+      setRenameTarget(null);
+      setRenameInput("");
+      customToast.success("Device renamed.");
+      void loadDevices({ silent: true });
+    } catch (err) {
+      customToast.error(
+        err?.response?.data?.message || "Could not rename this device.",
+      );
+    } finally {
+      setRenaming(false);
+    }
+  };
 
   const loadDevices = useCallback(async ({ silent = false } = {}) => {
     if (!silent) setLoading(true);
@@ -227,26 +279,192 @@ export function TrustedDevicesSection() {
                         )}
                       </div>
                       <p className="text-xs text-base-content/65">
-                        {meta.typeLabel} · {meta.os} ·{" "}
-                        {formatLastActive(device.lastActive || device.lastActiveAt)}
+                        {meta.typeLabel} ·{" "}
+                        {meta.isMobile ? meta.os : `${meta.browser} on ${meta.os}`} ·{" "}
+                        {formatLastActive(device.lastActive || device.lastActiveAt)} ·{" "}
+                        {device.location && String(device.location).trim()
+                          ? device.location
+                          : "Location unavailable"}
                       </p>
                     </div>
                   </div>
 
-                  <button
-                    type="button"
-                    onClick={() => setConfirmTarget(device)}
-                    className="btn btn-ghost btn-xs text-error hover:bg-error/10 gap-1.5 self-end sm:self-auto"
-                  >
-                    <Trash2 className="h-3.5 w-3.5" />
-                    <span>{isSelf ? "Remove this device" : "Remove"}</span>
-                  </button>
+                  <div className="flex items-center gap-1 self-end sm:self-auto">
+                    <button
+                      type="button"
+                      onClick={() => setDetailTarget(device)}
+                      className="btn btn-ghost btn-xs text-base-content/70 gap-1"
+                      aria-label="View device details"
+                    >
+                      <Info className="h-3.5 w-3.5" />
+                      <span>Details</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => openRenameModal(device)}
+                      className="btn btn-ghost btn-xs text-base-content/70 gap-1"
+                      aria-label="Rename device"
+                    >
+                      <Pencil className="h-3.5 w-3.5" />
+                      <span>Rename</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setConfirmTarget(device)}
+                      className="btn btn-ghost btn-xs text-error hover:bg-error/10 gap-1.5"
+                    >
+                      <Trash2 className="h-3.5 w-3.5" />
+                      <span>{isSelf ? "Remove this device" : "Remove"}</span>
+                    </button>
+                  </div>
                 </div>
               );
             })}
           </div>
         )}
       </SettingsCard>
+
+      {detailTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="trusted-device-details-title"
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+        >
+          <div className="w-full max-w-sm rounded-2xl border border-base-300 bg-base-100 p-5 shadow-2xl space-y-4">
+            <div className="flex items-start justify-between gap-3">
+              <div>
+                <h3
+                  id="trusted-device-details-title"
+                  className="font-semibold text-base text-base-content"
+                >
+                  {detailTarget.deviceName ||
+                    detailTarget.name ||
+                    "Trusted Device"}
+                </h3>
+                <p className="text-xs text-base-content/60">
+                  {detailTarget.current ||
+                  detailTarget.deviceId === currentDeviceId
+                    ? "Current device · "
+                    : ""}
+                  {detailTarget.trusted !== false ? "Trusted" : "Pending"}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setDetailTarget(null)}
+                className="btn btn-ghost btn-xs btn-circle"
+                aria-label="Close device details"
+              >
+                <X className="h-4 w-4" />
+              </button>
+            </div>
+            {(() => {
+              const meta = parsePlatformDisplay(detailTarget);
+              return (
+                <dl className="space-y-2 border-y border-base-200 py-3 text-xs">
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-base-content/60">Device type</dt>
+                    <dd className="font-medium text-base-content">{meta.typeLabel}</dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-base-content/60">OS / Browser</dt>
+                    <dd className="font-medium text-base-content">
+                      {meta.isMobile ? meta.os : `${meta.browser} on ${meta.os}`}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-base-content/60">Location</dt>
+                    <dd className="font-medium text-base-content">
+                      {detailTarget.location && String(detailTarget.location).trim()
+                        ? detailTarget.location
+                        : "Location unavailable"}
+                    </dd>
+                  </div>
+                  <div className="flex justify-between gap-2">
+                    <dt className="text-base-content/60">Last active</dt>
+                    <dd className="font-medium text-base-content">
+                      {detailTarget.lastActive || detailTarget.lastActiveAt
+                        ? new Date(
+                            detailTarget.lastActive || detailTarget.lastActiveAt,
+                          ).toLocaleString()
+                        : "Active recently"}
+                    </dd>
+                  </div>
+                </dl>
+              );
+            })()}
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                onClick={() => {
+                  const t = detailTarget;
+                  setDetailTarget(null);
+                  openRenameModal(t);
+                }}
+                className="btn btn-ghost btn-sm"
+              >
+                Rename
+              </button>
+              <button
+                type="button"
+                onClick={() => setDetailTarget(null)}
+                className="btn btn-primary btn-sm"
+              >
+                Close
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {renameTarget && (
+        <div
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="rename-trusted-device-title"
+          className="fixed inset-0 z-[100] flex items-center justify-center bg-black/60 backdrop-blur-sm p-4"
+        >
+          <form
+            onSubmit={handleSaveRename}
+            className="w-full max-w-sm rounded-2xl border border-base-300 bg-base-100 p-5 shadow-2xl space-y-4"
+          >
+            <h3
+              id="rename-trusted-device-title"
+              className="font-semibold text-base text-base-content"
+            >
+              Rename device
+            </h3>
+            <input
+              type="text"
+              value={renameInput}
+              onChange={(e) => setRenameInput(e.target.value)}
+              maxLength={60}
+              disabled={renaming}
+              placeholder="Enter device name"
+              className="input input-bordered input-sm w-full"
+            />
+            <div className="flex justify-end gap-2">
+              <button
+                type="button"
+                disabled={renaming}
+                onClick={() => setRenameTarget(null)}
+                className="btn btn-ghost btn-sm"
+              >
+                Cancel
+              </button>
+              <button
+                type="submit"
+                disabled={renaming || !renameInput.trim()}
+                className="btn btn-primary btn-sm gap-1.5"
+              >
+                {renaming ? <Loader2 className="h-3.5 w-3.5 animate-spin" /> : null}
+                <span>{renaming ? "Saving..." : "Save"}</span>
+              </button>
+            </div>
+          </form>
+        </div>
+      )}
 
       {confirmTarget && (
         <div

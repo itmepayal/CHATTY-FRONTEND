@@ -265,3 +265,66 @@ export const decryptKeyMaterial = async (
     history: Array.isArray(data.history) ? data.history : [],
   };
 };
+
+const bufToB64Url = (buf) =>
+  bufToB64(buf).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+
+const b64UrlToBuf = (b64Url) => {
+  const b64 = String(b64Url || "")
+    .replace(/-/g, "+")
+    .replace(/_/g, "/");
+  const padded = b64 + "=".repeat((4 - (b64.length % 4)) % 4);
+  return b64ToBuf(padded);
+};
+
+/**
+ * Computes cryptographic ECDH P-256 Proof-of-Possession MAC compatible with server verifyAndConsumeDevicePopChallenge.
+ * Works directly with non-extractable ECDH CryptoKeys stored in IndexedDB.
+ */
+export const computeDevicePopProofMac = async ({
+  privateKey,
+  serverEphemeralPublicKey,
+  nonce,
+  userId,
+  deviceId,
+  challengeId,
+  purpose = "device_verify",
+  requestId = "",
+}) => {
+  const subtle = getSubtle();
+  if (!privateKey || !serverEphemeralPublicKey || !nonce || !challengeId) {
+    throw new Error("Missing parameters for cryptographic device proof.");
+  }
+  const serverPub = await subtle.importKey(
+    "jwk",
+    validatePublicJwk(serverEphemeralPublicKey),
+    ECDH_ALGO,
+    false,
+    [],
+  );
+  const sharedBits = await subtle.deriveBits(
+    { name: "ECDH", public: serverPub },
+    privateKey,
+    256,
+  );
+  const enc = new TextEncoder();
+  const hkdfKey = await subtle.importKey("raw", sharedBits, "HKDF", false, [
+    "deriveKey",
+  ]);
+  const hmacKey = await subtle.deriveKey(
+    {
+      name: "HKDF",
+      hash: "SHA-256",
+      salt: b64UrlToBuf(nonce),
+      info: enc.encode("chatty-device-pop-v1"),
+    },
+    hkdfKey,
+    { name: "HMAC", hash: "SHA-256", length: 256 },
+    false,
+    ["sign"],
+  );
+
+  const canonical = `chatty:device-pop:v1|${purpose}|${normalizeUserId(userId)}|${String(deviceId)}|${String(challengeId)}|${String(requestId || "")}`;
+  const macBuf = await subtle.sign("HMAC", hmacKey, enc.encode(canonical));
+  return bufToB64Url(macBuf);
+};

@@ -15,6 +15,7 @@ import {
   Check,
   Loader2,
   Pencil,
+  Sparkles,
 } from "lucide-react";
 import ProfileCard from "../common/ProfileCard";
 import ProfileAchievementsShowcase from "./ProfileAchievementsShowcase.jsx";
@@ -24,6 +25,7 @@ import {
   GROUPS,
   FIELD_MAP,
   BIO_MAX,
+  STATUS_MAX,
 } from "../common/ProfileTokens";
 import { formatDob } from "../../../lib/dobUtils.js";
 
@@ -309,6 +311,66 @@ export default function ProfileInfoSection({
               {form.bio || (
                 <span className="italic text-base-content/40">
                   No bio added yet. Click Edit profile to add a brief introduction.
+                </span>
+              )}
+            </p>
+          </div>
+        )}
+      </ProfileCard>
+
+      <ProfileCard
+        icon={Sparkles}
+        title="Custom status"
+        subtitle="A short live status shown separately from your About bio."
+      >
+        {isEditing ? (
+          <div className="space-y-1.5">
+            <label
+              htmlFor="customStatus"
+              className="text-xs sm:text-sm font-medium text-base-content/80"
+            >
+              Status message
+            </label>
+            <input
+              id="customStatus"
+              name="customStatus"
+              type="text"
+              value={form.customStatus || ""}
+              onChange={handleChange}
+              disabled={isUpdateProfile}
+              aria-invalid={!!errors.customStatus}
+              placeholder="e.g. Available, In a meeting, Working..."
+              className={`w-full rounded-xl border bg-base-100 px-4 py-2.5 text-xs sm:text-sm shadow-sm outline-none transition-all disabled:opacity-60 ${
+                errors.customStatus
+                  ? "border-error focus:ring-4 focus:ring-error/15"
+                  : "border-base-300 hover:border-base-content/40 focus:border-primary focus:ring-4 focus:ring-primary/15"
+              }`}
+            />
+            <div className="flex items-center justify-between gap-3 text-xs">
+              <span role="alert" className="text-error">
+                {errors.customStatus}
+              </span>
+              <span
+                className={`tabular-nums font-medium ${
+                  (form.customStatus || "").length > STATUS_MAX
+                    ? "text-error"
+                    : "text-base-content/50"
+                }`}
+              >
+                {(form.customStatus || "").length}/{STATUS_MAX}
+              </span>
+            </div>
+          </div>
+        ) : (
+          <div className="relative rounded-2xl border border-base-300/80 bg-base-200/40 p-4 sm:p-5">
+            <span
+              aria-hidden
+              className="absolute left-0 top-4 h-[calc(100%-2rem)] w-1 rounded-r-full bg-secondary"
+            />
+            <p className="max-w-prose whitespace-pre-wrap break-words pl-2 text-xs sm:text-sm leading-relaxed text-base-content/90">
+              {form.customStatus || (
+                <span className="italic text-base-content/40">
+                  No custom status set.
                 </span>
               )}
             </p>

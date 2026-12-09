@@ -527,3 +527,125 @@ export const removeTrustedDeviceApi = async (idOrDeviceId, callerDeviceId) => {
   );
   return res.data?.data;
 };
+
+export const getTrustedDevicesStatusApi = async (deviceId) => {
+  const res = await axiosInstance.get("/devices", {
+    withCredentials: true,
+    headers: buildDeviceHeaders(deviceId),
+  });
+  return res.data?.data || { devices: [], currentDeviceTrustStatus: null };
+};
+
+export const issueDeviceChallengeApi = async ({
+  deviceId,
+  purpose = "device_verify",
+  requestId,
+} = {}) => {
+  const resolvedDeviceId = deviceId || getDeviceId();
+  const res = await axiosInstance.post(
+    "/devices/challenge",
+    {
+      deviceId: resolvedDeviceId,
+      purpose,
+      ...(requestId ? { requestId } : {}),
+    },
+    {
+      withCredentials: true,
+      headers: buildDeviceHeaders(resolvedDeviceId),
+    },
+  );
+  return res.data?.data;
+};
+
+export const verifyDevicePossessionApi = async ({
+  deviceId,
+  challengeId,
+  proofMac,
+}) => {
+  const resolvedDeviceId = deviceId || getDeviceId();
+  const res = await axiosInstance.post(
+    "/devices/verify-possession",
+    {
+      deviceId: resolvedDeviceId,
+      challengeId,
+      proofMac,
+    },
+    {
+      withCredentials: true,
+      headers: buildDeviceHeaders(resolvedDeviceId),
+    },
+  );
+  return res.data?.data;
+};
+
+export const completeDeviceLinkRequestApi = async (
+  requestId,
+  {
+    deviceId,
+    challengeId,
+    proofMac,
+    challengeNonce,
+    publicKey,
+    deviceName,
+    platform = "web",
+  },
+) => {
+  const resolvedDeviceId = deviceId || getDeviceId();
+  const res = await axiosInstance.post(
+    `/devices/link-request/${encodeURIComponent(requestId)}/complete`,
+    {
+      deviceId: resolvedDeviceId,
+      challengeId,
+      proofMac,
+      ...(challengeNonce ? { challengeNonce } : {}),
+      ...(publicKey ? { publicKey } : {}),
+      ...(deviceName ? { deviceName } : {}),
+      platform,
+    },
+    {
+      withCredentials: true,
+      headers: buildDeviceHeaders(resolvedDeviceId),
+    },
+  );
+  return res.data?.data;
+};
+
+export const beginE2EERecoveryApi = async (deviceId) => {
+  const resolvedDeviceId = deviceId || getDeviceId();
+  const res = await axiosInstance.post(
+    "/e2ee/recovery/begin",
+    { deviceId: resolvedDeviceId },
+    {
+      withCredentials: true,
+      headers: buildDeviceHeaders(resolvedDeviceId),
+    },
+  );
+  return res.data?.data;
+};
+
+export const completeE2EERecoveryApi = async ({
+  deviceId,
+  challengeId,
+  proofMac,
+  publicKey,
+  deviceName,
+  platform = "web",
+}) => {
+  const resolvedDeviceId = deviceId || getDeviceId();
+  const res = await axiosInstance.post(
+    "/e2ee/recovery/complete",
+    {
+      deviceId: resolvedDeviceId,
+      challengeId,
+      proofMac,
+      ...(publicKey ? { publicKey } : {}),
+      ...(deviceName ? { deviceName } : {}),
+      platform,
+    },
+    {
+      withCredentials: true,
+      headers: buildDeviceHeaders(resolvedDeviceId),
+    },
+  );
+  return res.data?.data;
+};

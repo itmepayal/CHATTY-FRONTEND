@@ -28,6 +28,17 @@ import {
   Image,
   Coins,
   Gem,
+  Phone,
+  PhoneCall,
+  Video,
+  Headphones,
+  Moon,
+  KeyRound,
+  BadgeCheck,
+  Calendar,
+  Eye,
+  Lock,
+  UserCheck,
 } from "lucide-react";
 
 export const BADGE_ICONS = {
@@ -59,6 +70,17 @@ export const BADGE_ICONS = {
   Image,
   Coins,
   Gem,
+  Phone,
+  PhoneCall,
+  Video,
+  Headphones,
+  Moon,
+  KeyRound,
+  BadgeCheck,
+  Calendar,
+  Eye,
+  Lock,
+  UserCheck,
 };
 
 // Normalized lookup map (lowercase, no dashes/underscores)

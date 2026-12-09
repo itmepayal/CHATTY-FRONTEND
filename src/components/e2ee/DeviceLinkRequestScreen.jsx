@@ -15,6 +15,7 @@ export function DeviceLinkRequestScreen({
   const logout = useAuthStore((s) => s.logout);
   const {
     isReady,
+    isDeviceRevoked,
     newDeviceLinkRequest,
     newDeviceLinkState,
     newDeviceLinkError,
@@ -24,8 +25,16 @@ export function DeviceLinkRequestScreen({
     cancelNewDeviceLinkRequest,
   } = useE2EE();
 
-  const effectiveState = deniedNotice ? "denied" : newDeviceLinkState;
-  const effectiveError = deniedNotice || newDeviceLinkError;
+  const effectiveState = deniedNotice
+    ? "denied"
+    : isDeviceRevoked
+      ? "revoked"
+      : newDeviceLinkState;
+  const effectiveError =
+    deniedNotice ||
+    (isDeviceRevoked
+      ? "This device was removed from your trusted devices. Sign back in to continue."
+      : newDeviceLinkError);
 
   const [fallbackExpanded, setFallbackExpanded] = useState(
     hasTrustedDevices === false,
@@ -44,12 +53,12 @@ export function DeviceLinkRequestScreen({
   }, [hasTrustedDevices, userToggledFallback]);
 
   useEffect(() => {
-    if (isReady || deniedNotice || initiatedRef.current) return;
+    if (isReady || deniedNotice || isDeviceRevoked || initiatedRef.current) return;
     if (newDeviceLinkState === "idle") {
       initiatedRef.current = true;
       void initiateNewDeviceLinkRequest().catch(() => {});
     }
-  }, [isReady, deniedNotice, newDeviceLinkState, initiateNewDeviceLinkRequest]);
+  }, [isReady, deniedNotice, isDeviceRevoked, newDeviceLinkState, initiateNewDeviceLinkRequest]);
 
   useEffect(() => {
     if (effectiveState !== "pending") return undefined;
@@ -106,9 +115,12 @@ export function DeviceLinkRequestScreen({
   return (
     <div className="min-h-screen bg-base-100 text-base-content flex items-center justify-center p-4 sm:p-6">
       <div className="w-full max-w-md rounded-2xl border border-base-300 bg-base-100 p-6 sm:p-8 shadow-xl space-y-6">
-        {(effectiveState === "approved" || isReady) && !deniedNotice ? (
+        {(effectiveState === "approved" || isReady) &&
+        !deniedNotice &&
+        !isDeviceRevoked ? (
           <DeviceLinkSuccessScreen />
         ) : effectiveState === "denied" ||
+          effectiveState === "revoked" ||
           effectiveState === "expired" ||
           effectiveState === "error" ? (
           <DeviceLinkErrorState
@@ -116,7 +128,9 @@ export function DeviceLinkRequestScreen({
             message={effectiveError}
             retrying={retrying}
             onRetry={
-              effectiveState !== "denied" ? handleRetry : undefined
+              effectiveState !== "denied" && effectiveState !== "revoked"
+                ? handleRetry
+                : undefined
             }
             onBackToLogin={handleBackToLogin}
           />
@@ -160,7 +174,10 @@ export function DeviceLinkRequestScreen({
           </>
         )}
 
-        {effectiveState !== "approved" && !deniedNotice && !isReady && (
+        {effectiveState !== "approved" &&
+          !deniedNotice &&
+          !isDeviceRevoked &&
+          !isReady && (
           <div className="border-t border-base-300 pt-4 space-y-3">
             <button
               type="button"

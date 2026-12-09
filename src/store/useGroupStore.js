@@ -547,6 +547,11 @@ export const useGroupStore = create((set, get) => ({
       return;
     }
 
+    const prevGid = idOf(get().selectedGroup?.id ?? get().selectedGroup?._id);
+    if (prevGid && !sameId(prevGid, gid) && useChatLockStore.getState().isChatLockConfigured(prevGid)) {
+      useChatLockStore.getState().lockChatAgain(prevGid);
+    }
+
     try {
       if (typeof sessionStorage !== "undefined") {
         sessionStorage.setItem("chatty:active-group-id", String(gid));
@@ -582,6 +587,10 @@ export const useGroupStore = create((set, get) => ({
   setSelectedGroup: (group) => get().selectGroup(group),
 
   closeGroup: () => {
+    const prevGid = idOf(get().selectedGroup?.id ?? get().selectedGroup?._id);
+    if (prevGid && useChatLockStore.getState().isChatLockConfigured(prevGid)) {
+      useChatLockStore.getState().lockChatAgain(prevGid);
+    }
     try {
       if (typeof sessionStorage !== "undefined") {
         sessionStorage.removeItem("chatty:active-group-id");

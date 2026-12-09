@@ -690,10 +690,22 @@ export const useStoryStore = create((set, get) => ({
       }
     };
 
+    const handleUserRemovedOrBlocked = (payload) => {
+      const removedId = String(payload?.userId || payload?.contactId || "");
+      if (removedId) {
+        get().removeUserFromFeed(removedId);
+      }
+      get().fetchFeed();
+    };
+
     socket.on("story:new", handleNewStory);
     socket.on("story:deleted", handleStoryDeleted);
     socket.on("story:viewed", handleStoryViewed);
     socket.on("story:reaction", handleStoryReaction);
+    socket.on("contact:blocked", handleUserRemovedOrBlocked);
+    socket.on("contact:removed", handleUserRemovedOrBlocked);
+    socket.on("contact:relationship-invalidated", handleUserRemovedOrBlocked);
+    socket.on("relationsUpdated", handleReconnect);
     socket.on("connect", handleReconnect);
 
     return () => {
@@ -701,7 +713,35 @@ export const useStoryStore = create((set, get) => ({
       socket.off("story:deleted", handleStoryDeleted);
       socket.off("story:viewed", handleStoryViewed);
       socket.off("story:reaction", handleStoryReaction);
+      socket.off("contact:blocked", handleUserRemovedOrBlocked);
+      socket.off("contact:removed", handleUserRemovedOrBlocked);
+      socket.off("contact:relationship-invalidated", handleUserRemovedOrBlocked);
+      socket.off("relationsUpdated", handleReconnect);
       socket.off("connect", handleReconnect);
     };
+  },
+
+  removeUserFromFeed: (userId) => {
+    if (!userId) return;
+    const targetStr = String(userId);
+    set((state) => {
+      const newFeed = state.feed.filter(
+        (group) => String(group.user?._id || group.user?.id || "") !== targetStr,
+      );
+      const viewingRemoved =
+        state.isViewerOpen &&
+        state.feed[state.activeUserIndex] &&
+        String(
+          state.feed[state.activeUserIndex].user?._id ||
+            state.feed[state.activeUserIndex].user?.id ||
+            "",
+        ) === targetStr;
+      return {
+        feed: newFeed,
+        ...(viewingRemoved
+          ? { isViewerOpen: false, activeUserIndex: 0, activeStoryIndex: 0 }
+          : {}),
+      };
+    });
   },
 }));

@@ -1722,6 +1722,14 @@ export const useChatStore = create((set, get) => {
         }
       };
 
+      const onRelationshipInvalidated = ({ detail } = {}) => {
+        const uid = detail?.userId;
+        if (!uid) return;
+        get().invalidatePeerCache(uid, {
+          isBlockedByMe: Boolean(detail?.isBlockedByMe),
+        });
+      };
+
       const onPresenceUpdated = ({ detail } = {}) => {
         const uid = detail?.userId;
         if (!uid) return;
@@ -1762,6 +1770,10 @@ export const useChatStore = create((set, get) => {
 
       window.addEventListener("chatty:profile-updated", onProfileUpdated);
       window.addEventListener("chatty:presence-updated", onPresenceUpdated);
+      window.addEventListener(
+        "chatty:relationship-invalidated",
+        onRelationshipInvalidated,
+      );
 
       set({
         _subscribedSocket: socket,
@@ -1786,6 +1798,7 @@ export const useChatStore = create((set, get) => {
         _onChatArchived: onChatArchived,
         _onProfileUpdated: onProfileUpdated,
         _onPresenceUpdated: onPresenceUpdated,
+        _onRelationshipInvalidated: onRelationshipInvalidated,
         _onPollUpdated: onPollUpdated,
       });
 
@@ -1852,6 +1865,12 @@ export const useChatStore = create((set, get) => {
           s._onPresenceUpdated,
         );
       }
+      if (s._onRelationshipInvalidated) {
+        window.removeEventListener(
+          "chatty:relationship-invalidated",
+          s._onRelationshipInvalidated,
+        );
+      }
 
       set({
         _subscribedSocket: null,
@@ -1874,6 +1893,46 @@ export const useChatStore = create((set, get) => {
         _onProfileUpdated: null,
         _onPresenceUpdated: null,
       });
+    },
+
+    invalidatePeerCache: (userId, { isBlockedByMe = false } = {}) => {
+      if (!userId) return;
+      const uid = String(userId);
+      clearTypingTimer(uid);
+      const scrub = (usr) => ({
+        ...usr,
+        avatar: null,
+        bio: "",
+        customStatus: "",
+        location: "",
+        website: "",
+        featuredBadge: null,
+        lastSeen: null,
+        showOnlineStatus: false,
+        typingIndicator: false,
+        unreadCount: 0,
+        isPhotoRestricted: true,
+        isLastSeenRestricted: true,
+        isOnlineRestricted: true,
+        isAboutRestricted: true,
+        canAddToGroup: false,
+        ...(isBlockedByMe ? { isBlocked: true } : {}),
+      });
+      set((s) => {
+        const viewingBlocked =
+          s.selectedUser && sameId(s.selectedUser.id ?? s.selectedUser._id, uid);
+        const nextTyping = { ...(s.typingUsers || {}) };
+        delete nextTyping[uid];
+        return {
+          typingUsers: nextTyping,
+          selectedUser: viewingBlocked ? scrub(s.selectedUser) : s.selectedUser,
+          ...(viewingBlocked ? { messages: [] } : {}),
+          users: s.users.map((usr) =>
+            sameId(usr.id ?? usr._id, uid) ? scrub(usr) : usr,
+          ),
+        };
+      });
+      get().getUsers({ silent: true });
     },
 
     fetchUserProfile: async (userId) => {
@@ -1912,6 +1971,10 @@ export const useChatStore = create((set, get) => {
       const prev = get().selectedUser;
       const prevId = prev ? (prev.id ?? prev._id) : null;
       const isSwitching = !sameId(prevId, targetId);
+
+      if (isSwitching && prevId && useChatLockStore.getState().isChatLockConfigured(prevId)) {
+        useChatLockStore.getState().lockChatAgain(prevId);
+      }
 
       try {
         if (typeof sessionStorage !== "undefined") {

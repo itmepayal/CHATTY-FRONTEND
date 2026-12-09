@@ -7,8 +7,6 @@ import {
   CheckCircle2,
   Lock,
   Coins,
-  ChevronRight,
-  ChevronLeft,
   Filter,
   ShieldAlert,
   ShieldCheck,
@@ -21,6 +19,7 @@ import {
   Trophy,
   Target,
   Zap,
+  RefreshCw,
 } from "lucide-react";
 import { useBadgeStore } from "../../store/useBadgeStore.js";
 import { useAuthStore } from "../../store/useAuthStore.js";
@@ -40,9 +39,23 @@ const CATEGORY_OPTIONS = [
   { id: "community", label: "Communities" },
   { id: "creator", label: "Stories & Creator" },
   { id: "engagement", label: "Engagement" },
+  { id: "activity", label: "Activity" },
+  { id: "calling", label: "Calling" },
+  { id: "profile", label: "Profile & Identity" },
+  { id: "security", label: "Security & Privacy" },
   { id: "special_event", label: "Special Events" },
   { id: "official", label: "Official" },
+  { id: "admin_awarded", label: "Admin Awarded" },
 ];
+
+const RARITY_RANK = {
+  common: 1,
+  uncommon: 2,
+  rare: 3,
+  epic: 4,
+  legendary: 5,
+  mythic: 6,
+};
 
 export default function BadgesSection() {
   const { authUser } = useAuthStore();
@@ -55,14 +68,17 @@ export default function BadgesSection() {
     catalog = [],
     myBadges = [],
     achievements = [],
-    achieved = [],
     inProgress = [],
     stats = {},
     featuredBadge = null,
     badgeVisibility = "public",
     auditLogs = [],
     loading = false,
+    loadingCatalog = false,
     achievementsLoading = false,
+    catalogError = null,
+    myBadgesError = null,
+    achievementsError = null,
     fetchCatalog,
     fetchMyBadges,
     fetchMyAchievements,
@@ -74,11 +90,15 @@ export default function BadgesSection() {
     adminCreateBadge,
   } = useBadgeStore();
 
-  const [activeTab, setActiveTab] = useState("in_progress"); // "in_progress" | "achieved" | "all" | "admin"
+  const [activeTab, setActiveTab] = useState("all");
   const [rarityFilter, setRarityFilter] = useState("all");
   const [categoryFilter, setCategoryFilter] = useState("all");
   const [searchQuery, setSearchQuery] = useState("");
+  const [sortBy, setSortBy] = useState("default");
   const [selectedBadge, setSelectedBadge] = useState(null);
+  const [showFeaturedPicker, setShowFeaturedPicker] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const refreshInFlightRef = useRef(false);
 
   const carouselRef = useRef(null);
 
@@ -106,80 +126,162 @@ export default function BadgesSection() {
     }
   }, [fetchMyAchievements, fetchMyBadges, fetchCatalog, fetchAuditLogs, isAdmin]);
 
-  const scrollCarousel = (direction) => {
-    if (!carouselRef.current) return;
-    const distance = 260;
-    carouselRef.current.scrollBy({
-      left: direction === "left" ? -distance : distance,
-      behavior: "smooth",
-    });
-  };
-
   const earnedBadgeIds = new Set(
     (myBadges || [])
       .map((b) => b?.badge?._id || b?.badge?.id || b?.badgeId || b?.badgeSlug || b?.slug)
       .filter(Boolean),
   );
 
-  // Filtered achievements for "In Progress" view
-  const activeInProgress = (inProgress.length > 0 ? inProgress : (achievements || []).filter((a) => !a.isUnlocked))
-    .filter((ach) => {
-      if (!ach) return false;
-      if (rarityFilter !== "all" && ach.rarity?.toLowerCase() !== rarityFilter) return false;
-      if (categoryFilter !== "all" && ach.category?.toLowerCase() !== categoryFilter) return false;
-      if (searchQuery.trim()) {
-        const q = searchQuery.toLowerCase();
+  const sortItems = (list, mode = "default") => {
+    if (mode === "default") return list;
+    return [...list].sort((a, b) => {
+      const ba = a.badge || a;
+      const bb = b.badge || b;
+      if (mode === "rarity") {
         return (
-          ach.name?.toLowerCase().includes(q) ||
-          ach.description?.toLowerCase().includes(q)
+          (RARITY_RANK[(bb.rarity || "common").toLowerCase()] || 0) -
+          (RARITY_RANK[(ba.rarity || "common").toLowerCase()] || 0)
+        );
+      }
+      if (mode === "progress") {
+        const pctA = a.isUnlocked ? 100 : (a.percentage ?? 0);
+        const pctB = b.isUnlocked ? 100 : (b.percentage ?? 0);
+        return pctB - pctA;
+      }
+      if (mode === "recent") {
+        const ta = a.unlockedAt || ba.unlockedAt ? Date.parse(a.unlockedAt || ba.unlockedAt) : 0;
+        const tb = b.unlockedAt || bb.unlockedAt ? Date.parse(b.unlockedAt || bb.unlockedAt) : 0;
+        return (Number.isFinite(tb) ? tb : 0) - (Number.isFinite(ta) ? ta : 0);
+      }
+      return 0;
+    });
+  };
+
+  // Filtered achievements for "In Progress" view
+  const activeInProgress = sortItems(
+    (inProgress.length > 0 ? inProgress : (achievements || []).filter((a) => !a.isUnlocked && Number(a.currentProgress ?? a.progress?.current ?? 0) > 0))
+      .filter((ach) => {
+        if (!ach) return false;
+        if (rarityFilter !== "all" && ach.rarity?.toLowerCase() !== rarityFilter) return false;
+        if (categoryFilter !== "all" && ach.category?.toLowerCase() !== categoryFilter) return false;
+        if (searchQuery.trim()) {
+          const q = searchQuery.trim().toLowerCase();
+          return (
+            ach.name?.toLowerCase().includes(q) ||
+            ach.description?.toLowerCase().includes(q)
+          );
+        }
+        return true;
+      }),
+    sortBy,
+  );
+
+  // Filtered earned badges for "Achieved" view
+  const activeEarned = sortItems(
+    (myBadges || []).filter((item) => {
+      if (!item) return false;
+      const b = item.badge || item;
+      const r = (b.rarity || item.rarity || "common").toLowerCase();
+      const c = (b.category || item.category || "activity").toLowerCase();
+      if (rarityFilter !== "all" && r !== rarityFilter) return false;
+      if (categoryFilter !== "all" && c !== categoryFilter) return false;
+      if (searchQuery.trim()) {
+        const q = searchQuery.trim().toLowerCase();
+        return (
+          b.name?.toLowerCase().includes(q) ||
+          b.description?.toLowerCase().includes(q)
         );
       }
       return true;
-    });
-
-  // Filtered earned badges for "Achieved" view
-  const activeEarned = (myBadges || []).filter((item) => {
-    if (!item) return false;
-    const b = item.badge || item;
-    const r = (b.rarity || item.rarity || "common").toLowerCase();
-    const c = (b.category || item.category || "activity").toLowerCase();
-    if (rarityFilter !== "all" && r !== rarityFilter) return false;
-    if (categoryFilter !== "all" && c !== categoryFilter) return false;
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      return (
-        b.name?.toLowerCase().includes(q) ||
-        b.description?.toLowerCase().includes(q)
-      );
-    }
-    return true;
-  });
+    }),
+    sortBy,
+  );
 
   // Filtered catalog for "All" view
-  const activeAll = (achievements.length > 0 ? achievements : catalog).filter((item) => {
-    if (!item) return false;
-    const r = (item.rarity || "common").toLowerCase();
-    const c = (item.category || "messaging").toLowerCase();
-    if (rarityFilter !== "all" && r !== rarityFilter) return false;
-    if (categoryFilter !== "all" && c !== categoryFilter) return false;
-    if (searchQuery.trim()) {
-      const q = searchQuery.toLowerCase();
-      return (
-        item.name?.toLowerCase().includes(q) ||
-        item.description?.toLowerCase().includes(q)
-      );
-    }
-    return true;
-  });
+  const activeAll = sortItems(
+    (achievements.length > 0 ? achievements : catalog).filter((item) => {
+      if (!item) return false;
+      const isOwned = earnedBadgeIds.has(item._id) || earnedBadgeIds.has(item.slug);
+      if (item.isSecret && !isOwned) return false;
+      const r = (item.rarity || "common").toLowerCase();
+      const c = (item.category || "messaging").toLowerCase();
+      if (rarityFilter !== "all" && r !== rarityFilter) return false;
+      if (categoryFilter !== "all" && c !== categoryFilter) return false;
+      if (searchQuery.trim()) {
+        const q = searchQuery.trim().toLowerCase();
+        return (
+          item.name?.toLowerCase().includes(q) ||
+          item.description?.toLowerCase().includes(q)
+        );
+      }
+      return true;
+    }),
+    sortBy,
+  );
+
+  const openBadgeDetail = (rawBadge) => {
+    if (!rawBadge) return;
+    const base = rawBadge.badge || rawBadge;
+    const matchedAch = achievements.find(
+      (a) =>
+        (base.slug && a.slug === base.slug) ||
+        (base._id && String(a._id) === String(base._id)),
+    );
+    const earnedRecord = (myBadges || []).find(
+      (m) =>
+        (base.slug && (m.badge?.slug === base.slug || m.badgeSlug === base.slug || m.slug === base.slug)) ||
+        (base._id && String(m.badge?._id || m.badgeId) === String(base._id)),
+    );
+    setSelectedBadge({
+      ...(matchedAch || {}),
+      ...base,
+      unlockedAt: rawBadge.unlockedAt || earnedRecord?.unlockedAt || matchedAch?.unlockedAt || base.unlockedAt || null,
+      isUnlocked: Boolean(earnedRecord || matchedAch?.isUnlocked || rawBadge.isUnlocked),
+      criteria: matchedAch?.criteria?.description ? matchedAch.criteria : base.criteria || matchedAch?.criteria,
+      requirementDescription: matchedAch?.requirementDescription || base.requirementDescription || matchedAch?.criteria?.description || base.criteria?.description,
+      unlockCondition: matchedAch?.unlockCondition || base.unlockCondition,
+      requirementLabel: matchedAch?.requirementLabel || base.requirementLabel,
+      currentProgress: matchedAch?.currentProgress ?? rawBadge.currentProgress ?? base.currentProgress,
+      targetProgress: matchedAch?.targetProgress ?? rawBadge.targetProgress ?? base.criteria?.threshold ?? 1,
+      remainingProgress: matchedAch?.remainingProgress ?? rawBadge.remainingProgress ?? base.remainingProgress,
+      percentage: matchedAch?.percentage ?? rawBadge.percentage ?? base.percentage,
+    });
+  };
 
   const unlockedCount = stats?.unlockedCount ?? myBadges.length;
   const inProgressCount = stats?.inProgressCount ?? activeInProgress.length;
-  const totalCount = stats?.totalBadges ?? (catalog.length || achievements.length || 18);
+  const totalCount = stats?.totalBadges || catalog.length || achievements.length || 0;
+  const lockedCount = stats?.lockedCount ?? Math.max(0, totalCount - unlockedCount - inProgressCount);
+  const computedPoints = myBadges.reduce((sum, item) => {
+    const b = item?.badge || item || {};
+    const rawPoints = b.rewards?.points ?? b.points ?? b.achievementPoints;
+    if (rawPoints == null) return sum;
+    const pts = Number(rawPoints);
+    return sum + (Number.isFinite(pts) ? pts : 0);
+  }, 0);
+  const achievementPoints = stats?.totalPoints ?? stats?.achievementPoints ?? computedPoints;
+  const hasAchievementPoints =
+    stats?.totalPoints != null || stats?.achievementPoints != null || myBadges.some((item) => {
+      const badge = item?.badge || item || {};
+      return badge.rewards?.points != null || badge.points != null || badge.achievementPoints != null;
+    });
   const completionPercent =
     stats?.completionPercentage ??
     stats?.totalCompletionPercent ??
     (totalCount > 0 ? Math.round((unlockedCount / totalCount) * 100) : 0);
-  const streakDays = stats?.streak ?? stats?.activityStreak ?? 1;
+  const streakDays = stats?.streak ?? stats?.activityStreak;
+
+  const refreshBadges = async () => {
+    if (refreshInFlightRef.current) return;
+    refreshInFlightRef.current = true;
+    setRefreshing(true);
+    try {
+      await Promise.allSettled([fetchCatalog(), fetchMyBadges(), fetchMyAchievements()]);
+    } finally {
+      refreshInFlightRef.current = false;
+      setRefreshing(false);
+    }
+  };
 
   const handleAdminAward = async () => {
     if (!adminUserId.trim() || !adminSelectedBadge) {
@@ -236,13 +338,40 @@ export default function BadgesSection() {
     setNewBadgeDesc("");
   };
 
+  const badgeLoadError = catalogError || myBadgesError || achievementsError;
+
   return (
-    <div className="space-y-6">
+    <div className="space-y-5">
+      <header className="flex items-center gap-3 rounded-2xl border border-base-300/80 bg-base-100 px-4 py-3 shadow-sm">
+        <div className="flex min-w-0 items-center gap-3">
+          <span className="grid size-10 shrink-0 place-items-center rounded-xl bg-primary/10 text-primary"><Sparkles className="size-5" /></span>
+          <div className="min-w-0"><h1 className="text-base font-bold text-base-content">Achievements</h1><p className="text-xs text-base-content/60">Track your progress and milestones</p></div>
+        </div>
+      </header>
+      {badgeLoadError && (
+        <div
+          role="alert"
+          className="rounded-2xl border border-error/30 bg-error/10 px-4 py-3 flex items-center justify-between gap-3 text-xs text-error"
+        >
+          <span className="font-semibold">{badgeLoadError}</span>
+          <button
+            type="button"
+            onClick={() => {
+              fetchCatalog();
+              fetchMyBadges();
+              fetchMyAchievements();
+            }}
+            className="btn btn-xs btn-error btn-outline shrink-0"
+          >
+            Retry
+          </button>
+        </div>
+      )}
       {/* 1. TOP BANNER / SHOWCASE CARD */}
-      <div className="relative overflow-hidden rounded-3xl bg-gradient-to-br from-base-200 via-base-100 to-base-200 border border-base-300 p-6 shadow-sm">
+      <div className="relative overflow-hidden rounded-2xl bg-base-100 border border-base-300/80 p-5 shadow-sm">
         <div className="flex flex-col sm:flex-row items-start sm:items-center justify-between gap-4">
           <div className="flex items-center gap-4">
-            <div className="size-20 rounded-2xl bg-base-100 border border-base-300 flex items-center justify-center shadow-md shrink-0">
+            <div className="size-16 rounded-2xl bg-base-200/60 border border-base-300 flex items-center justify-center shrink-0">
               {featuredBadge ? (
                 <IllustratedBadge
                   badge={featuredBadge}
@@ -269,7 +398,7 @@ export default function BadgesSection() {
                   <BadgePill badge={featuredBadge} size="xs" showLabel={false} />
                 )}
               </div>
-              <h2 className="text-lg sm:text-xl font-extrabold text-base-content mt-0.5">
+              <h2 className="text-lg sm:text-xl font-bold text-base-content mt-0.5">
                 {featuredBadge ? featuredBadge.name : "No Featured Badge Selected"}
               </h2>
               <p className="text-xs text-base-content/60 mt-0.5 max-w-md">
@@ -280,29 +409,41 @@ export default function BadgesSection() {
             </div>
           </div>
 
-          {/* Visibility Dropdown */}
-          <div className="flex items-center gap-2 self-end sm:self-auto bg-base-100 border border-base-300 rounded-2xl p-1.5 shadow-sm">
-            <Eye className="w-4 h-4 text-base-content/60 ml-2" />
-            <select
-              value={badgeVisibility}
-              onChange={(e) => updateVisibility(e.target.value)}
-              className="select select-ghost select-sm text-xs font-medium focus:outline-none"
-            >
-              <option value="public">Public (Everyone)</option>
-              <option value="contacts">Contacts Only</option>
-              <option value="private">Private (Only Me)</option>
-            </select>
+          {/* Visibility & Featured Actions */}
+          <div className="flex flex-wrap items-center gap-2 self-end sm:self-auto">
+            {myBadges.length > 0 && (
+              <button
+                type="button"
+                onClick={() => setShowFeaturedPicker(true)}
+                className="btn btn-sm btn-outline border-base-300 rounded-2xl text-xs font-semibold gap-1.5"
+              >
+                <Award className="w-3.5 h-3.5 text-primary" />
+                {featuredBadge ? "Change Featured" : "Choose Featured"}
+              </button>
+            )}
+            <div className="flex items-center gap-2 bg-base-100 border border-base-300 rounded-2xl p-1.5 shadow-sm">
+              <Eye className="w-4 h-4 text-base-content/60 ml-2" />
+              <select
+                value={badgeVisibility}
+                onChange={(e) => updateVisibility(e.target.value)}
+                className="select select-ghost select-sm text-xs font-medium focus:outline-none"
+              >
+                <option value="public">Public (Everyone)</option>
+                <option value="contacts">Contacts Only</option>
+                <option value="private">Private (Only Me)</option>
+              </select>
+            </div>
           </div>
         </div>
 
         {/* 5-Column Stats Bar */}
-        <div className="grid grid-cols-2 sm:grid-cols-5 gap-3 mt-6 pt-6 border-t border-base-300/60 text-center">
+        <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-7 gap-2 mt-5 pt-4 border-t border-base-300/60 text-center">
           <div>
             <div className="text-2xl font-black text-primary tabular-nums">
               {unlockedCount}
             </div>
             <div className="text-[11px] text-base-content/60 font-semibold uppercase tracking-wider mt-0.5">
-              Earned Badges
+              Earned
             </div>
           </div>
           <div>
@@ -322,6 +463,10 @@ export default function BadgesSection() {
             </div>
           </div>
           <div>
+            <div className="text-2xl font-bold text-base-content tabular-nums">{lockedCount}</div>
+            <div className="text-[11px] text-base-content/60 font-semibold uppercase tracking-wider mt-0.5">Locked</div>
+          </div>
+          <div>
             <div className="text-2xl font-black text-emerald-500 tabular-nums">
               {completionPercent}%
             </div>
@@ -332,21 +477,25 @@ export default function BadgesSection() {
           <div className="col-span-2 sm:col-span-1">
             <div className="text-2xl font-black text-amber-500 flex items-center justify-center gap-1 tabular-nums">
               <Flame className="size-5 text-amber-500 fill-amber-500" />
-              {streakDays}d
+              {streakDays == null ? "—" : `${streakDays}d`}
             </div>
             <div className="text-[11px] text-base-content/60 font-semibold uppercase tracking-wider mt-0.5">
               Daily Streak
             </div>
           </div>
+          <div>
+            <div className="text-2xl font-bold text-base-content tabular-nums">{hasAchievementPoints ? achievementPoints : "—"}</div>
+            <div className="text-[11px] text-base-content/60 font-semibold uppercase tracking-wider mt-0.5">Achievement Points</div>
+          </div>
         </div>
       </div>
 
       {/* 2. SECTION A — ACHIEVED BADGES CAROUSEL (Always visible on top of dashboard) */}
-      <div className="rounded-3xl border border-base-300/80 bg-base-100 p-5 shadow-sm space-y-3.5">
+      <div className="rounded-2xl border border-base-300/80 bg-base-100 p-4 shadow-sm space-y-3.5">
         <div className="flex items-center justify-between gap-3">
           <div className="flex items-center gap-2">
             <Trophy className="size-4.5 text-amber-500" />
-            <h3 className="text-sm sm:text-base font-extrabold text-base-content tracking-wide">
+            <h3 className="text-sm sm:text-base font-bold text-base-content tracking-wide">
               Achieved Badges Collection
             </h3>
             <span className="text-xs font-bold text-primary bg-primary/10 px-2 py-0.5 rounded-full">
@@ -354,24 +503,6 @@ export default function BadgesSection() {
             </span>
           </div>
 
-          <div className="flex items-center gap-1.5">
-            <button
-              type="button"
-              onClick={() => scrollCarousel("left")}
-              aria-label="Scroll left"
-              className="p-1.5 rounded-xl border border-base-300 hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors"
-            >
-              <ChevronLeft className="size-4" />
-            </button>
-            <button
-              type="button"
-              onClick={() => scrollCarousel("right")}
-              aria-label="Scroll right"
-              className="p-1.5 rounded-xl border border-base-300 hover:bg-base-200 text-base-content/70 hover:text-base-content transition-colors"
-            >
-              <ChevronRight className="size-4" />
-            </button>
-          </div>
         </div>
 
         {myBadges.length === 0 ? (
@@ -387,7 +518,7 @@ export default function BadgesSection() {
         ) : (
           <div
             ref={carouselRef}
-            className="flex items-center gap-3 overflow-x-auto no-scrollbar scroll-smooth py-1 px-0.5"
+            className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-3 py-1 px-0.5"
           >
             {myBadges.map((item) => {
               const b = item.badge || item;
@@ -397,8 +528,8 @@ export default function BadgesSection() {
               return (
                 <div
                   key={item._id || b.slug}
-                  onClick={() => setSelectedBadge(b)}
-                  className={`group/card flex flex-col items-center justify-between p-3.5 rounded-2xl border text-center transition-all duration-200 cursor-pointer shrink-0 w-32 sm:w-36 h-44 hover:shadow-md ${
+                  onClick={() => openBadgeDetail(item)}
+                  className={`group/card flex min-w-0 flex-col items-center gap-2 p-3 rounded-2xl border text-center transition-colors cursor-pointer ${
                     isCurrentFeatured
                       ? "border-primary bg-primary/5 shadow-xs"
                       : "bg-base-200/40 border-base-300 hover:border-primary/40 hover:bg-base-200/70"
@@ -414,7 +545,7 @@ export default function BadgesSection() {
                   </div>
 
                   <div className="w-full min-w-0 mt-2">
-                    <p className="text-xs font-bold text-base-content truncate group-hover/card:text-primary transition-colors">
+                    <p className="text-xs font-bold text-base-content break-words group-hover/card:text-primary transition-colors">
                       {b.name}
                     </p>
                     <span className="text-[9px] uppercase font-bold tracking-wider text-base-content/50 block mt-0.5 capitalize">
@@ -422,7 +553,7 @@ export default function BadgesSection() {
                     </span>
                     {item.unlockedAt && (
                       <span className="text-[9px] text-emerald-600 dark:text-emerald-400 font-semibold block mt-1">
-                        Unlocked
+                        {new Date(item.unlockedAt).toLocaleDateString(undefined, { month: "short", day: "numeric", year: "numeric" })}
                       </span>
                     )}
                   </div>
@@ -437,29 +568,7 @@ export default function BadgesSection() {
       <div className="space-y-4">
         {/* Navigation Tabs */}
         <div className="flex flex-col sm:flex-row items-stretch sm:items-center justify-between gap-3">
-          <div className="flex p-1 rounded-2xl bg-base-200 border border-base-300 overflow-x-auto no-scrollbar">
-            <button
-              onClick={() => setActiveTab("in_progress")}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1.5 ${
-                activeTab === "in_progress"
-                  ? "bg-base-100 text-base-content shadow-sm"
-                  : "text-base-content/60 hover:text-base-content"
-              }`}
-            >
-              <Target className="size-3.5 text-warning" />
-              In Progress ({activeInProgress.length})
-            </button>
-            <button
-              onClick={() => setActiveTab("achieved")}
-              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1.5 ${
-                activeTab === "achieved"
-                  ? "bg-base-100 text-base-content shadow-sm"
-                  : "text-base-content/60 hover:text-base-content"
-              }`}
-            >
-              <Trophy className="size-3.5 text-amber-500" />
-              My Badges ({myBadges.length})
-            </button>
+          <div className="flex min-w-0 p-1 rounded-2xl bg-base-200 border border-base-300 overflow-x-auto no-scrollbar">
             <button
               onClick={() => setActiveTab("all")}
               className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1.5 ${
@@ -469,7 +578,32 @@ export default function BadgesSection() {
               }`}
             >
               <Award className="size-3.5 text-primary" />
-              All Achievements ({catalog.length || achievements.length})
+              All
+            </button>
+            <button
+              onClick={() => setActiveTab("earned")}
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1.5 ${
+                activeTab === "earned"
+                  ? "bg-base-100 text-base-content shadow-sm"
+                  : "text-base-content/60 hover:text-base-content"
+              }`}
+            >
+              <Trophy className="size-3.5 text-amber-500" />
+              Earned
+            </button>
+            <button
+              onClick={() => setActiveTab("locked")}
+              className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1.5 ${
+                activeTab === "locked"
+                  ? "bg-base-100 text-base-content shadow-sm"
+                  : "text-base-content/60 hover:text-base-content"
+              }`}
+            >
+              <Lock className="size-3.5 text-base-content/50" />
+              Locked
+            </button>
+            <button onClick={() => setActiveTab("achievements")} className={`px-4 py-2 rounded-xl text-xs font-bold transition-all whitespace-nowrap flex items-center gap-1.5 ${activeTab === "achievements" ? "bg-base-100 text-base-content shadow-sm" : "text-base-content/60 hover:text-base-content"}`}>
+              Achievements
             </button>
             {isAdmin && (
               <button
@@ -486,9 +620,10 @@ export default function BadgesSection() {
             )}
           </div>
 
-          {/* Quick Search */}
+          {/* Quick Search & Sort */}
           {activeTab !== "admin" && (
-            <div className="relative w-full sm:w-60">
+            <div className="flex w-full sm:w-auto items-center gap-2 flex-wrap sm:flex-nowrap">
+            <div className="relative min-w-0 flex-1 sm:w-52 sm:flex-none">
               <Search className="absolute left-3 top-1/2 -translate-y-1/2 size-3.5 text-base-content/50" />
               <input
                 type="text"
@@ -497,6 +632,21 @@ export default function BadgesSection() {
                 placeholder="Search achievements..."
                 className="w-full pl-9 pr-3 py-2 text-xs rounded-xl bg-base-100 border border-base-300 text-base-content placeholder:text-base-content/40 focus:outline-none focus:border-primary"
               />
+            </div>
+            <select
+              value={sortBy}
+              onChange={(e) => setSortBy(e.target.value)}
+              aria-label="Sort achievements"
+              className="select select-sm rounded-xl bg-base-100 border border-base-300 text-xs font-semibold h-9"
+            >
+              <option value="default">Default Order</option>
+              <option value="progress">Sort by Progress</option>
+              <option value="rarity">Sort by Rarity</option>
+              <option value="recent">Recently Earned</option>
+            </select>
+            <button type="button" onClick={refreshBadges} disabled={refreshing} aria-label="Refresh achievements" className="grid size-9 shrink-0 place-items-center rounded-xl border border-base-300 bg-base-100 text-base-content/70 transition hover:bg-base-200 disabled:opacity-50">
+              <RefreshCw className={`size-4 ${refreshing ? "animate-spin" : ""}`} />
+            </button>
             </div>
           )}
         </div>
@@ -542,7 +692,7 @@ export default function BadgesSection() {
       </div>
 
       {/* 4. SECTION B — IN PROGRESS ACHIEVEMENTS (The Primary Focus Section) */}
-      {activeTab === "in_progress" && (
+      {activeTab === "achievements" && (
         <div className="space-y-3.5">
           {achievementsLoading ? (
             <div className="py-16 text-center text-sm text-base-content/50">
@@ -555,7 +705,7 @@ export default function BadgesSection() {
                 No active goals matching your filters
               </p>
               <p className="text-xs text-base-content/60 mt-0.5">
-                All achievements in this category are completed or check "All Achievements" to explore!
+                All matching achievements are complete. Browse All to explore more.
               </p>
             </div>
           ) : (
@@ -576,7 +726,7 @@ export default function BadgesSection() {
                     targetProgress={target}
                     percentage={percent}
                     isFeatured={isCurrentFeatured}
-                    onClick={() => setSelectedBadge(ach)}
+                    onClick={() => openBadgeDetail(ach)}
                   />
                 );
               })}
@@ -586,7 +736,7 @@ export default function BadgesSection() {
       )}
 
       {/* 5. SECTION C — MY ACHIEVED BADGES GRID */}
-      {activeTab === "achieved" && (
+      {activeTab === "earned" && (
         <div className="space-y-4">
           {loading ? (
             <div className="py-16 text-center text-sm text-base-content/50">
@@ -618,7 +768,7 @@ export default function BadgesSection() {
                     percentage={100}
                     unlockedAt={item.unlockedAt || b.unlockedAt}
                     isFeatured={isCurrentFeatured}
-                    onClick={() => setSelectedBadge(b)}
+                    onClick={() => openBadgeDetail(item)}
                   />
                 );
               })}
@@ -630,6 +780,19 @@ export default function BadgesSection() {
       {/* 6. SECTION D — ALL ACHIEVEMENTS COLLECTION */}
       {activeTab === "all" && (
         <div className="space-y-4">
+          {loadingCatalog && activeAll.length === 0 ? (
+            <div className="py-16 text-center text-sm text-base-content/50">
+              Loading achievement catalog...
+            </div>
+          ) : activeAll.length === 0 ? (
+            <div className="py-16 text-center text-sm text-base-content/50 rounded-3xl border border-dashed border-base-300 bg-base-100">
+              <Award className="size-8 text-base-content/30 mx-auto mb-2" />
+              <p className="font-bold text-base-content">No achievements match your filters</p>
+              <p className="text-xs text-base-content/60 mt-0.5">
+                Try clearing your search or selecting "All Categories".
+              </p>
+            </div>
+          ) : (
           <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
             {activeAll.map((b) => {
               const isOwned = earnedBadgeIds.has(b._id) || earnedBadgeIds.has(b.slug);
@@ -651,11 +814,22 @@ export default function BadgesSection() {
                   percentage={percent}
                   unlockedAt={earnedRecord?.unlockedAt || b.unlockedAt}
                   isFeatured={isCurrentFeatured}
-                  onClick={() => setSelectedBadge(b)}
+                  onClick={() => openBadgeDetail(b)}
                 />
               );
             })}
           </div>
+          )}
+        </div>
+      )}
+
+      {activeTab === "locked" && (
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 gap-4">
+          {activeAll.filter((b) => {
+            const owned = earnedBadgeIds.has(b._id) || earnedBadgeIds.has(b.slug);
+            const matched = achievements.find((a) => a.slug === b.slug || a._id === b._id);
+            return !owned && Number(matched?.currentProgress ?? matched?.progress?.current ?? 0) === 0;
+          }).map((b) => <AchievementCard key={b.slug} badge={b} state="locked" onClick={() => openBadgeDetail(b)} />)}
         </div>
       )}
 
@@ -939,8 +1113,89 @@ export default function BadgesSection() {
             featuredBadge?._id === selectedBadge._id ||
             featuredBadge?.slug === selectedBadge.slug
           }
+          visibilityStatus={badgeVisibility}
           onClose={() => setSelectedBadge(null)}
         />
+      )}
+
+      {/* 9. FEATURED BADGE PICKER MODAL */}
+      {showFeaturedPicker && (
+        <div
+          onClick={() => setShowFeaturedPicker(false)}
+          className="fixed inset-0 z-50 flex items-center justify-center p-4 bg-black/60 backdrop-blur-sm"
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            className="w-full max-w-md rounded-3xl bg-base-100 border border-base-300 shadow-2xl p-5 space-y-4 max-h-[80vh] flex flex-col"
+          >
+            <div className="flex items-center justify-between">
+              <div>
+                <h3 className="text-base font-extrabold text-base-content">
+                  Choose Featured Badge
+                </h3>
+                <p className="text-xs text-base-content/60">
+                  Select an earned badge to display beside your name.
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowFeaturedPicker(false)}
+                className="btn btn-ghost btn-sm btn-circle"
+              >
+                ✕
+              </button>
+            </div>
+
+            {featuredBadge && (
+              <button
+                type="button"
+                onClick={async () => {
+                  await setFeaturedBadge(null);
+                  setShowFeaturedPicker(false);
+                }}
+                className="btn btn-sm btn-outline btn-error rounded-xl w-full"
+              >
+                Remove Current Featured Badge
+              </button>
+            )}
+
+            <div className="overflow-y-auto space-y-2 pr-1">
+              {myBadges.map((item) => {
+                const b = item.badge || item;
+                const isSelected =
+                  featuredBadge?._id === b._id || featuredBadge?.slug === b.slug;
+                return (
+                  <button
+                    key={item._id || b.slug}
+                    type="button"
+                    onClick={async () => {
+                      await setFeaturedBadge(b._id || b.slug);
+                      setShowFeaturedPicker(false);
+                    }}
+                    className={`w-full flex items-center gap-3 p-3 rounded-2xl border text-left transition-all ${
+                      isSelected
+                        ? "border-primary bg-primary/10"
+                        : "border-base-300 hover:bg-base-200/70"
+                    }`}
+                  >
+                    <IllustratedBadge badge={b} size="sm" isFeatured={isSelected} />
+                    <div className="min-w-0 flex-1">
+                      <p className="text-xs font-bold text-base-content truncate">
+                        {b.name}
+                      </p>
+                      <p className="text-[11px] text-base-content/60 truncate">
+                        {b.description}
+                      </p>
+                    </div>
+                    {isSelected && (
+                      <CheckCircle2 className="size-4 text-primary shrink-0" />
+                    )}
+                  </button>
+                );
+              })}
+            </div>
+          </div>
+        </div>
       )}
     </div>
   );

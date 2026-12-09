@@ -124,6 +124,7 @@ export const GROUPS = [
 ];
 
 export const BIO_MAX = 160;
+export const STATUS_MAX = 120;
 export const PW_MIN = 8;
 export const PW_MAX = 15;
 export const AVATAR_MAX_MB = 2;

@@ -21,6 +21,7 @@ import {
   FIELDS,
   READ_ONLY_FIELDS,
   BIO_MAX,
+  STATUS_MAX,
   PW_MIN,
   PW_MAX,
   AVATAR_MAX_MB,
@@ -41,11 +42,16 @@ const buildInitialForm = (user) => ({
   location: user?.location || "",
   website: user?.website || "",
   bio: user?.bio || "",
+  customStatus: user?.customStatus || "",
 });
 
-const buildUpdatePayload = (form) =>
+const buildUpdatePayload = (form, initialForm = null) =>
   Object.fromEntries(
-    Object.entries(form).filter(([key]) => !READ_ONLY_FIELDS.includes(key)),
+    Object.entries(form).filter(
+      ([key, value]) =>
+        !READ_ONLY_FIELDS.includes(key) &&
+        (!initialForm || value !== initialForm[key]),
+    ),
   );
 
 const pickBool = (obj, paths) => {
@@ -97,6 +103,8 @@ const validators = {
       ? "Must start with http:// or https://"
       : "",
   bio: (v) => (v.length > BIO_MAX ? `Max ${BIO_MAX} characters` : ""),
+  customStatus: (v) =>
+    v.length > STATUS_MAX ? `Max ${STATUS_MAX} characters` : "",
 };
 
 export default function ProfilePage() {
@@ -125,7 +133,9 @@ export default function ProfilePage() {
     sessionsError,
     revokingId,
     isRevokingOthers,
+    isUpdatingSessionLocation,
     fetchSessions,
+    updateCurrentSessionLocation,
     revokeSession,
     revokeOtherSessions,
     loginAlertsLoading,
@@ -500,7 +510,7 @@ export default function ProfilePage() {
     }
 
     try {
-      await updateProfile(buildUpdatePayload(form));
+      await updateProfile(buildUpdatePayload(form, initialForm));
       setIsEditDrawerOpen(false);
       customToast.success("Profile updated successfully");
     } catch (err) {
@@ -801,6 +811,8 @@ export default function ProfilePage() {
                       fetchSessions={fetchSessions}
                       revokingId={revokingId}
                       isRevokingOthers={isRevokingOthers}
+                      isUpdatingSessionLocation={isUpdatingSessionLocation}
+                      updateCurrentSessionLocation={updateCurrentSessionLocation}
                       onOpenRevokeSessionConfirm={(sid) =>
                         setConfirmRevoke({ open: true, sessionId: sid })
                       }

@@ -1,4 +1,4 @@
-import React, { useRef } from "react";
+import React, { useEffect, useRef } from "react";
 import {
   Trophy,
   ChevronRight,
@@ -23,7 +23,19 @@ export default function ProfileAchievementsShowcase({
     stats = {},
     featuredBadge = null,
     loading = false,
+    hasLoadedOverview = false,
+    fetchMyBadges,
+    fetchMyAchievements,
+    fetchCatalog,
   } = useBadgeStore();
+
+  useEffect(() => {
+    if (!hasLoadedOverview) {
+      fetchMyBadges?.();
+      fetchMyAchievements?.();
+      fetchCatalog?.();
+    }
+  }, [hasLoadedOverview, fetchMyBadges, fetchMyAchievements, fetchCatalog]);
 
   const scrollRef = useRef(null);
 
@@ -37,9 +49,10 @@ export default function ProfileAchievementsShowcase({
   };
 
   const unlockedCount = stats?.unlockedCount ?? myBadges.length;
-  const totalCount = stats?.totalBadges ?? (catalog.length || achievements.length || 13);
+  const totalCount = stats?.totalBadges || catalog.length || achievements.length || 0;
   const completionPercent = stats?.completionPercentage ?? stats?.totalCompletionPercent ?? (totalCount > 0 ? Math.round((unlockedCount / totalCount) * 100) : 0);
   const streakDays = stats?.streak ?? stats?.activityStreak ?? 1;
+  const totalPoints = stats?.totalPoints ?? stats?.achievementPoints ?? 0;
 
   return (
     <div
@@ -80,7 +93,7 @@ export default function ProfileAchievementsShowcase({
       </div>
 
       {/* Mini Stats Row */}
-      <div className="grid grid-cols-4 gap-2 text-center p-3 rounded-2xl bg-base-200/50 border border-base-300/60">
+      <div className="grid grid-cols-5 gap-2 text-center p-3 rounded-2xl bg-base-200/50 border border-base-300/60">
         <div className="p-1">
           <span className="text-[10px] uppercase font-bold text-base-content/50 block">
             Earned
@@ -112,6 +125,14 @@ export default function ProfileAchievementsShowcase({
           </span>
           <span className="text-sm sm:text-base font-extrabold text-amber-500 tabular-nums">
             {streakDays}d
+          </span>
+        </div>
+        <div className="p-1">
+          <span className="text-[10px] uppercase font-bold text-base-content/50 block">
+            Points
+          </span>
+          <span className="text-sm sm:text-base font-extrabold text-violet-500 tabular-nums">
+            {totalPoints.toLocaleString()}
           </span>
         </div>
       </div>

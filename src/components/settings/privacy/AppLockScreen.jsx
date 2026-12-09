@@ -1,4 +1,4 @@
-import { useState, useEffect } from "react";
+import { useState, useEffect, useRef } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import {
   Lock,
@@ -12,7 +12,6 @@ import {
   X,
 } from "lucide-react";
 import { useAppLockStore } from "../../../store/useAppLockStore";
-import { customToast as toast } from "../../toast/customToastService";
 
 export default function AppLockScreen() {
   const {
@@ -35,6 +34,7 @@ export default function AppLockScreen() {
   const [recoveryPassword, setRecoveryPassword] = useState("");
   const [showPassword, setShowPassword] = useState(false);
   const [recovering, setRecovering] = useState(false);
+  const biometricAttemptedRef = useRef(false);
 
   const isLockedOut = remainingCooldownSeconds > 0;
 
@@ -55,12 +55,24 @@ export default function AppLockScreen() {
     return () => window.removeEventListener("keydown", handleKeyDown);
   }, [isLocked, isConfigured, pin, verifying, isLockedOut, recoveryOpen]);
 
-  // Attempt biometric unlock on initial mount if enabled
+  // Attempt biometric unlock once per lock transition if enabled
   useEffect(() => {
-    if (isLocked && isConfigured && biometricsEnabled && !isLockedOut) {
+    if (!isLocked) {
+      biometricAttemptedRef.current = false;
+      return;
+    }
+    if (
+      isLocked &&
+      isConfigured &&
+      biometricsEnabled &&
+      biometricsSupported &&
+      !isLockedOut &&
+      !biometricAttemptedRef.current
+    ) {
+      biometricAttemptedRef.current = true;
       unlockWithBiometrics().catch(() => {});
     }
-  }, [isLocked, isConfigured, biometricsEnabled, isLockedOut]);
+  }, [isLocked, isConfigured, biometricsEnabled, biometricsSupported, isLockedOut, unlockWithBiometrics]);
 
   if (!isLocked || !isConfigured) return null;
 

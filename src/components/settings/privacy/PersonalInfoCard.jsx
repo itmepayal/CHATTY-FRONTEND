@@ -35,7 +35,7 @@ export default function PersonalInfoCard({
         excField,
         title,
         desc,
-        val === "only_share_with" ? "include" : "exclude"
+        val === "only_share_with" ? "include" : "exclude",
       );
     }
   };
@@ -76,7 +76,7 @@ export default function PersonalInfoCard({
                   v,
                   "lastSeenExceptions",
                   "Hide Last Seen From...",
-                  "Selected contacts will not be able to see your last seen timestamp."
+                  "Selected contacts will not be able to see your last seen timestamp.",
                 )
               }
               disabled={privacySaving}
@@ -93,7 +93,7 @@ export default function PersonalInfoCard({
                     openExclusion(
                       "lastSeenExceptions",
                       "Hide Last Seen From...",
-                      "Selected contacts will not be able to see your last seen timestamp."
+                      "Selected contacts will not be able to see your last seen timestamp.",
                     )
                   }
                   className="text-primary font-medium hover:underline"
@@ -136,7 +136,7 @@ export default function PersonalInfoCard({
                   v,
                   "profilePhotoExceptions",
                   "Hide Profile Photo From...",
-                  "Selected contacts will see the default placeholder avatar instead."
+                  "Selected contacts will see the default placeholder avatar instead.",
                 )
               }
               disabled={privacySaving}
@@ -145,7 +145,8 @@ export default function PersonalInfoCard({
             {privacy.profilePhotoVisibility === "contacts_except" && (
               <div className="flex items-center justify-between pt-1 text-xs">
                 <span className="text-base-content/60">
-                  {privacy.profilePhotoExceptions?.length || 0} contact(s) excluded
+                  {privacy.profilePhotoExceptions?.length || 0} contact(s)
+                  excluded
                 </span>
                 <button
                   type="button"
@@ -153,7 +154,7 @@ export default function PersonalInfoCard({
                     openExclusion(
                       "profilePhotoExceptions",
                       "Hide Profile Photo From...",
-                      "Selected contacts will see the default placeholder avatar instead."
+                      "Selected contacts will see the default placeholder avatar instead.",
                     )
                   }
                   className="text-primary font-medium hover:underline"
@@ -180,7 +181,7 @@ export default function PersonalInfoCard({
                   v,
                   "aboutExceptions",
                   "Hide About From...",
-                  "Selected contacts will not see your about bio."
+                  "Selected contacts will not see your about bio.",
                 )
               }
               disabled={privacySaving}
@@ -197,7 +198,7 @@ export default function PersonalInfoCard({
                     openExclusion(
                       "aboutExceptions",
                       "Hide About From...",
-                      "Selected contacts will not see your about bio."
+                      "Selected contacts will not see your about bio.",
                     )
                   }
                   className="text-primary font-medium hover:underline"
@@ -222,18 +223,53 @@ export default function PersonalInfoCard({
                 handleVisibilityChange(
                   "statusVisibility",
                   v,
-                  v === "only_share_with" ? "statusIncluded" : "statusExceptions",
+                  v === "only_share_with"
+                    ? "statusIncluded"
+                    : "statusExceptions",
                   v === "only_share_with"
                     ? "Only Share Status With..."
                     : "Hide Status From...",
                   v === "only_share_with"
                     ? "Only selected contacts will be able to see your status."
-                    : "Selected contacts will not see your status updates."
+                    : "Selected contacts will not see your status updates.",
                 )
               }
               disabled={privacySaving}
               fullWidth
             />
+            {(privacy.statusVisibility === "contacts_except" ||
+              privacy.statusVisibility === "only_share_with") && (
+              <div className="flex items-center justify-between pt-1 text-xs">
+                <span className="text-base-content/60">
+                  {privacy.statusVisibility === "only_share_with"
+                    ? `${privacy.statusIncluded?.length || 0} contact(s) selected`
+                    : `${privacy.statusExceptions?.length || 0} contact(s) excluded`}
+                </span>
+                <button
+                  type="button"
+                  onClick={() =>
+                    privacy.statusVisibility === "only_share_with"
+                      ? openExclusion(
+                          "statusIncluded",
+                          "Only Share Status With...",
+                          "Only selected contacts will be able to see your status.",
+                          "include",
+                        )
+                      : openExclusion(
+                          "statusExceptions",
+                          "Hide Status From...",
+                          "Selected contacts will not see your status updates.",
+                          "exclude",
+                        )
+                  }
+                  className="text-primary font-medium hover:underline"
+                >
+                  {privacy.statusVisibility === "only_share_with"
+                    ? "Edit included contacts"
+                    : "Edit exclusions"}
+                </button>
+              </div>
+            )}
           </SettingsRow>
         </>
       )}

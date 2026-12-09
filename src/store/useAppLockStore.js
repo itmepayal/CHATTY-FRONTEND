@@ -28,10 +28,20 @@ import {
 let lastActiveTime = Date.now();
 let listenerAttached = false;
 let lockoutTimer = null;
+let idleIntervalTimer = null;
 let initEpoch = 0;
+
+function cascadeLockChats() {
+  import("./useChatLockStore.js")
+    .then(({ useChatLockStore }) => {
+      useChatLockStore.getState().lockAll?.();
+    })
+    .catch(() => {});
+}
 
 export const useAppLockStore = create((set, get) => ({
   status: "inactive",
+  isInitializing: false,
   isLocked: false,
   isUnlockedThisSession: false,
   isConfigured: false,
@@ -57,12 +67,18 @@ export const useAppLockStore = create((set, get) => ({
       clearInterval(lockoutTimer);
       lockoutTimer = null;
     }
+    if (idleIntervalTimer) {
+      clearInterval(idleIntervalTimer);
+      idleIntervalTimer = null;
+    }
     const currentUid = get().activeUserId;
     if (currentUid) {
       clearSessionUnlock(currentUid);
     }
+    cascadeLockChats();
     set({
       status: "inactive",
+      isInitializing: false,
       isLocked: false,
       isUnlockedThisSession: false,
       isConfigured: false,
@@ -85,7 +101,9 @@ export const useAppLockStore = create((set, get) => ({
         const { useAuthStore } = await import("./useAuthStore.js");
         const authUser = useAuthStore.getState().authUser;
         uid = authUser?._id ?? authUser?.id;
-      } catch {}
+      } catch {
+        // Ignore auth hydration lookup failure during lock init.
+      }
     }
 
     if (myEpoch !== initEpoch) return;
@@ -96,32 +114,28 @@ export const useAppLockStore = create((set, get) => ({
     }
 
     const safeUid = String(uid).trim();
-    set({ activeUserId: safeUid });
 
-    const biometricsSupported = await isPlatformBiometricsAvailable();
-    if (myEpoch !== initEpoch) return;
-    set({ biometricsSupported });
-
+    // Synchronously hydrate local lock state BEFORE any async check (e.g., WebAuthn probe)
+    // so protected routes and deep links never mount before App Lock engages.
     const localConfig = loadLocalConfig(safeUid);
-
-    // CRITICAL: Web App Lock state MUST be strictly browser/device-local.
-    // Never treat remote/account-wide privacy.appLockEnabled or orphan flags as enabling Web lock.
     const isConfigured = Boolean(
       localConfig?.enabled === true && localConfig?.verifier,
     );
-
     setAppLockActiveSync(safeUid, isConfigured);
 
     const autoLockDuration = localConfig?.timeout || "immediately";
     const biometricsEnabled = Boolean(localConfig?.biometricsEnabled);
-
-    // Check lockout state for this user
     const lockout = loadLockoutState(safeUid);
     const now = Date.now();
     const remainingMs = Math.max(0, lockout.lockoutUntil - now);
     const remainingSeconds = Math.ceil(remainingMs / 1000);
+    const unlocked = isConfigured
+      ? isSessionUnlocked(safeUid, autoLockDuration)
+      : false;
 
     set({
+      activeUserId: safeUid,
+      isInitializing: true,
       status: isConfigured ? "active" : "inactive",
       isConfigured,
       autoLockDuration,
@@ -129,17 +143,50 @@ export const useAppLockStore = create((set, get) => ({
       failedAttempts: lockout.failedAttempts,
       lockoutUntil: lockout.lockoutUntil,
       remainingCooldownSeconds: remainingSeconds,
+      isLocked: isConfigured ? !unlocked : false,
+      isUnlockedThisSession: isConfigured ? unlocked : false,
     });
 
+    if (isConfigured && !unlocked) {
+      cascadeLockChats();
+    }
     if (remainingSeconds > 0) {
       get().startCooldownTimer(remainingSeconds);
     }
 
-    if (isConfigured) {
-      const unlocked = isSessionUnlocked(safeUid, autoLockDuration);
-      set({ isLocked: !unlocked, isUnlockedThisSession: unlocked });
-    } else {
-      set({ isLocked: false, isUnlockedThisSession: false });
+    const biometricsSupported = await isPlatformBiometricsAvailable();
+    if (myEpoch !== initEpoch) return;
+    set({ biometricsSupported, isInitializing: false });
+
+    const engageLockFromLifecycle = () => {
+      const state = get();
+      if (!isValidUserId(state.activeUserId)) return;
+      const cfg = loadLocalConfig(state.activeUserId);
+      if (!cfg?.enabled || !cfg?.verifier) return;
+      setSessionUnlocked(state.activeUserId, false);
+      cascadeLockChats();
+      set({ isLocked: true, isUnlockedThisSession: false, unlockToken: null });
+    };
+
+    if (!idleIntervalTimer && typeof window !== "undefined") {
+      idleIntervalTimer = setInterval(() => {
+        const state = get();
+        if (
+          !isValidUserId(state.activeUserId) ||
+          !state.isConfigured ||
+          state.isLocked
+        ) {
+          return;
+        }
+        const cfg = loadLocalConfig(state.activeUserId);
+        if (!cfg?.enabled || !cfg?.verifier) return;
+        const durationSetting = cfg.timeout || "immediately";
+        const maxIdle = TIMEOUT_MS[durationSetting] ?? 0;
+        if (maxIdle > 0 && Date.now() - lastActiveTime >= maxIdle) {
+          engageLockFromLifecycle();
+        }
+      }, 5000);
+      idleIntervalTimer?.unref?.();
     }
 
     if (!listenerAttached && typeof window !== "undefined") {
@@ -148,23 +195,32 @@ export const useAppLockStore = create((set, get) => ({
         lastActiveTime = Date.now();
       };
       const handleVisibilityChange = () => {
+        const state = get();
+        if (!isValidUserId(state.activeUserId)) return;
+        const cfg = loadLocalConfig(state.activeUserId);
+        if (!cfg?.enabled || !cfg?.verifier) return;
+        const durationSetting = cfg.timeout || "immediately";
+        const maxIdle = TIMEOUT_MS[durationSetting] ?? 0;
+
         if (document.visibilityState === "hidden") {
           lastActiveTime = Date.now();
-        } else if (document.visibilityState === "visible") {
-          const state = get();
-          if (!isValidUserId(state.activeUserId)) return;
-
-          const cfg = loadLocalConfig(state.activeUserId);
-          if (!cfg?.enabled || !cfg?.verifier) return;
-
-          const durationSetting = cfg.timeout || "immediately";
-          const maxIdle = TIMEOUT_MS[durationSetting] ?? 0;
-          const idleElapsed = Date.now() - lastActiveTime;
-
-          if (durationSetting === "immediately" || idleElapsed >= maxIdle) {
-            setSessionUnlocked(state.activeUserId, false);
-            set({ isLocked: true, isUnlockedThisSession: false });
+          if (durationSetting === "immediately") {
+            engageLockFromLifecycle();
           }
+        } else if (document.visibilityState === "visible") {
+          const idleElapsed = Date.now() - lastActiveTime;
+          if (durationSetting === "immediately" || idleElapsed >= maxIdle) {
+            engageLockFromLifecycle();
+          }
+        }
+      };
+      const handlePageHide = () => {
+        const state = get();
+        if (!isValidUserId(state.activeUserId)) return;
+        const cfg = loadLocalConfig(state.activeUserId);
+        if (!cfg?.enabled || !cfg?.verifier) return;
+        if ((cfg.timeout || "immediately") === "immediately") {
+          engageLockFromLifecycle();
         }
       };
       const handleStorageSync = (e) => {
@@ -191,6 +247,7 @@ export const useAppLockStore = create((set, get) => ({
               state.activeUserId,
               timeoutSetting,
             );
+            if (!unlocked) cascadeLockChats();
             set({
               status: "active",
               isConfigured: true,
@@ -219,6 +276,7 @@ export const useAppLockStore = create((set, get) => ({
       window.addEventListener("mousemove", handleActivity, { passive: true });
       window.addEventListener("keydown", handleActivity, { passive: true });
       window.addEventListener("touchstart", handleActivity, { passive: true });
+      window.addEventListener("pagehide", handlePageHide);
       document.addEventListener("visibilitychange", handleVisibilityChange);
       window.addEventListener("storage", handleStorageSync);
     }
@@ -345,17 +403,9 @@ export const useAppLockStore = create((set, get) => ({
           cfg.verifier = verifier;
           saveLocalConfig(activeUserId, cfg);
           setAppLockActiveSync(activeUserId, true);
-        } catch {}
-      }
-
-      // Synchronize with chat lock store
-      if (unlockToken) {
-        try {
-          const { useChatLockStore } = await import("./useChatLockStore.js");
-          useChatLockStore.setState((s) => ({
-            unlockTokens: { ...s.unlockTokens, app: unlockToken },
-          }));
-        } catch {}
+        } catch {
+          // Non-fatal: server unlock succeeded even if local verifier hydration failed.
+        }
       }
 
       return true;
@@ -406,7 +456,10 @@ export const useAppLockStore = create((set, get) => ({
       const cfg = loadLocalConfig(activeUserId);
       const verified = await authenticateWithBiometrics(cfg?.credentialId);
       if (verified) {
-        setSessionUnlocked(activeUserId, true);
+        const autoLockDuration =
+          cfg?.timeout || get().autoLockDuration || "immediately";
+        const timeoutMs = TIMEOUT_MS[autoLockDuration] ?? 0;
+        setSessionUnlocked(activeUserId, true, timeoutMs);
         saveLockoutState(activeUserId, { failedAttempts: 0, lockoutUntil: 0 });
         set({
           isLocked: false,
@@ -422,7 +475,12 @@ export const useAppLockStore = create((set, get) => ({
       return false;
     } catch (err) {
       console.warn("[appLock] Biometrics failed:", err);
-      toast.error("Biometric verification failed. Please enter PIN.");
+      const name = err?.name || "";
+      if (name === "NotAllowedError" || name === "AbortError") {
+        toast.info("Biometric verification canceled. Use your PIN to unlock.");
+      } else {
+        toast.error("Biometric verification failed. Please enter PIN.");
+      }
       return false;
     }
   },
@@ -434,7 +492,8 @@ export const useAppLockStore = create((set, get) => ({
     const cfg = loadLocalConfig(activeUserId);
     if (cfg?.enabled && cfg?.verifier) {
       setSessionUnlocked(activeUserId, false);
-      set({ isLocked: true, isUnlockedThisSession: false });
+      cascadeLockChats();
+      set({ isLocked: true, isUnlockedThisSession: false, unlockToken: null });
     }
   },
 
@@ -625,10 +684,7 @@ export const useAppLockStore = create((set, get) => ({
         isConfigured: false,
       });
 
-      try {
-        const { useChatLockStore } = await import("./useChatLockStore.js");
-        useChatLockStore.getState().reset();
-      } catch {}
+      cascadeLockChats();
 
       toast.success("App lock disabled.");
       return true;
@@ -657,6 +713,10 @@ export const useAppLockStore = create((set, get) => ({
       appLockTimeout: duration,
       deviceId: getBrowserDeviceId(),
     });
+
+    if (get().isUnlockedThisSession) {
+      setSessionUnlocked(activeUserId, true, TIMEOUT_MS[duration] ?? 0);
+    }
 
     set({ autoLockDuration: duration });
     toast.success(
@@ -738,10 +798,7 @@ export const useAppLockStore = create((set, get) => ({
         remainingCooldownSeconds: 0,
       });
 
-      try {
-        const { useChatLockStore } = await import("./useChatLockStore.js");
-        useChatLockStore.getState().reset();
-      } catch {}
+      cascadeLockChats();
 
       toast.success("App lock has been reset with your account password.");
       return true;

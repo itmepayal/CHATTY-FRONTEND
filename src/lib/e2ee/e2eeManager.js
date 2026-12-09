@@ -9,6 +9,7 @@ import {
   saveKeyRecord,
   rotateKeyRecord,
   deleteKeyRecord,
+  deleteRecoveryKey,
   clearPlaintextCache,
   generateRecoveryKey,
   saveRecoveryKey,
@@ -24,6 +25,7 @@ import {
   encryptKeyMaterial,
   decryptKeyMaterial,
   isValidPublicJwk,
+  computeDevicePopProofMac,
 } from "./deviceLinkCrypto.js";
 import {
   encryptPrivateKeyBackup,
@@ -41,6 +43,12 @@ import {
   resetE2EEIdentityApi,
   getUserPublicKeyApi,
   getRegisteredDevicesApi,
+  getTrustedDevicesStatusApi,
+  issueDeviceChallengeApi,
+  verifyDevicePossessionApi,
+  completeDeviceLinkRequestApi,
+  beginE2EERecoveryApi,
+  completeE2EERecoveryApi,
   requestDeviceLinkApi,
   getDeviceLinkStatusApi,
   lookupPendingLinkSessionApi,
@@ -289,8 +297,48 @@ class E2EEManager {
 
         if (isLocalKeyValid && localRecord?.publicJwk) {
           this.setInitStep(E2EE_INIT_STEP.VERIFYING_IDENTITY);
+          const myDevId = getDeviceId();
+          const deviceStatusRes = await getTrustedDevicesStatusApi(myDevId).catch(() => null);
+          const currentTrust = deviceStatusRes?.currentDeviceTrustStatus || null;
+
+          if (currentTrust === "revoked") {
+            await this.handleDeviceRevocation(myDevId);
+            return this.status;
+          }
+
+          if (currentTrust === "pending_verification") {
+            try {
+              const ch = await issueDeviceChallengeApi({
+                deviceId: myDevId,
+                purpose: "device_verify",
+              });
+              const proofMac = await computeDevicePopProofMac({
+                privateKey: localRecord.privateKey,
+                serverEphemeralPublicKey: ch.serverEphemeralPublicKey,
+                nonce: ch.nonce,
+                userId: uid,
+                deviceId: myDevId,
+                challengeId: ch.challengeId,
+                purpose: "device_verify",
+              });
+              await verifyDevicePossessionApi({
+                deviceId: myDevId,
+                challengeId: ch.challengeId,
+                proofMac,
+              });
+            } catch (popErr) {
+              const errCode = popErr?.response?.data?.code || popErr?.response?.data?.errorCode || "";
+              if (errCode === "DEVICE_REVOKED") {
+                await this.handleDeviceRevocation(myDevId);
+                return this.status;
+              }
+              this.me = null;
+              return this.setStatus(E2EE_STATUS.RESTORE_REQUIRED);
+            }
+          }
+
           // Verify that local public key matches either the server account key OR this device's rotated key
-          const registered = await getUserPublicKeyApi(uid);
+          const registered = await getUserPublicKeyApi(uid).catch(() => null);
           const serverKey = registered?.publicKey;
           const history = Array.isArray(localRecord.keyHistory)
             ? localRecord.keyHistory
@@ -303,7 +351,6 @@ class E2EEManager {
           if (!matched) {
             try {
               const serverDevices = await getRegisteredDevicesApi();
-              const myDevId = getDeviceId();
               const myDev = serverDevices.find((d) => d.deviceId === myDevId && !d.isRevoked);
               if (myDev?.publicKey && publicKeysMatch(localRecord.publicJwk, myDev.publicKey)) {
                 matched = true;
@@ -340,8 +387,7 @@ class E2EEManager {
             registerCurrentDevice(uid, localRecord.publicJwk)
               .then((res) => {
                 if (res?.isRevoked) {
-                  this.isDeviceRevoked = true;
-                  this.notify();
+                  void this.handleDeviceRevocation(myDevId);
                 }
               })
               .catch(() => {});
@@ -357,24 +403,9 @@ class E2EEManager {
           }
         }
 
-        // Server has key, but local device does not have matching private key
+        // Server has key, but local device does not have matching private key.
+        // Require explicit trusted-device approval or manual recovery fallback; never auto-bypass verification.
         if (hasServerBackup) {
-          // Check if local device vault contains recovery key for auto-unlock
-          const localRecoveryKey = await getRecoveryKey(uid);
-          if (localRecoveryKey) {
-            try {
-              console.log(
-                "[E2EE Manager] Found recovery key in local device vault, auto-unlocking...",
-              );
-              return await this.restoreIdentity(localRecoveryKey);
-            } catch (autoRestoreErr) {
-              console.warn(
-                "[E2EE Manager] Auto-unlock from local device vault failed:",
-                autoRestoreErr?.message,
-              );
-            }
-          }
-
           this.me = null;
           return this.setStatus(E2EE_STATUS.RESTORE_REQUIRED);
         } else {
@@ -617,10 +648,22 @@ class E2EEManager {
 
     this.setStatus(E2EE_STATUS.RESTORING);
     const uid = this.currentUserId;
+    const deviceId = getDeviceId();
 
     try {
-      // 1. Fetch encrypted backup from backend
-      const backupData = await getE2EEBackupApi();
+      // 1. Fetch encrypted backup + recovery challenge via explicit recovery flow
+      let recoveryBegin = null;
+      let backupData = null;
+      try {
+        recoveryBegin = await beginE2EERecoveryApi(deviceId);
+        backupData = recoveryBegin;
+      } catch (beginErr) {
+        if (beginErr?.response?.status === 404) {
+          backupData = await getE2EEBackupApi();
+        } else {
+          throw beginErr;
+        }
+      }
       if (!backupData?.encryptedPrivateKey) {
         throw new Error("No encrypted backup found on server.");
       }
@@ -641,12 +684,35 @@ class E2EEManager {
         y: privateJwk.y,
       };
 
-      // 4. Verify that restored public key coordinates match the server public key
-      const registered = await getUserPublicKeyApi(uid);
-      const serverKey = registered?.publicKey;
-
-      if (!serverKey || !publicKeysMatch(publicJwk, serverKey)) {
-        throw new E2EEIdentityMismatchError();
+      // 4. Complete server-validated cryptographic Proof-of-Possession recovery
+      if (recoveryBegin?.challengeId && recoveryBegin?.serverEphemeralPublicKey && recoveryBegin?.nonce) {
+        if (recoveryBegin.publicKey && !publicKeysMatch(publicJwk, recoveryBegin.publicKey)) {
+          throw new E2EEIdentityMismatchError();
+        }
+        const proofMac = await computeDevicePopProofMac({
+          privateKey: nonExtractablePrivateKey,
+          serverEphemeralPublicKey: recoveryBegin.serverEphemeralPublicKey,
+          nonce: recoveryBegin.nonce,
+          userId: uid,
+          deviceId,
+          challengeId: recoveryBegin.challengeId,
+          purpose: "recovery",
+        });
+        await completeE2EERecoveryApi({
+          deviceId,
+          challengeId: recoveryBegin.challengeId,
+          proofMac,
+          publicKey: publicJwk,
+          deviceName: getDeviceName(),
+          platform: "web",
+        });
+      } else {
+        const registered = await getUserPublicKeyApi(uid);
+        const serverKey = registered?.publicKey;
+        if (!serverKey || !publicKeysMatch(publicJwk, serverKey)) {
+          throw new E2EEIdentityMismatchError();
+        }
+        registerCurrentDevice(uid, publicJwk).catch(() => {});
       }
 
       // 5. Persist the verified identity in local IndexedDB
@@ -675,9 +741,9 @@ class E2EEManager {
       this.newDeviceLinkRequest = null;
       this.newDeviceLinkState = "idle";
       this.newDeviceLinkError = null;
+      this.isDeviceRevoked = false;
       this.setStatus(E2EE_STATUS.READY);
       this.readyPromise = Promise.resolve(E2EE_STATUS.READY);
-      registerCurrentDevice(uid, publicJwk).catch(() => {});
       return this.me;
     } catch (err) {
       console.error("[E2EE Manager] Restoration failed:", err);
@@ -687,13 +753,23 @@ class E2EEManager {
     }
   }
 
-  handleDeviceRevocation(revokedDeviceId) {
+  async handleDeviceRevocation(revokedDeviceId) {
     clearDeviceCache();
     const currentDeviceId = getDeviceId();
-    if (revokedDeviceId === currentDeviceId) {
+    if (!revokedDeviceId || revokedDeviceId === currentDeviceId) {
+      this.me = null;
       this.isDeviceRevoked = true;
       this.pendingApprovalRequests = [];
-      this.notify();
+      this.newDeviceLinkRequest = null;
+      this.newDeviceLinkState = "idle";
+      this.setStatus(E2EE_STATUS.RESTORE_REQUIRED);
+      const uid = this.currentUserId;
+      if (uid) {
+        await deletePendingLinkSession(uid).catch(() => {});
+        await deleteKeyRecord(uid).catch(() => {});
+        await deleteRecoveryKey(uid).catch(() => {});
+        clearPlaintextCache(uid);
+      }
     }
   }
 
@@ -887,7 +963,11 @@ class E2EEManager {
     }
   }
 
-  async consumeNewDeviceApproval(requestId, encryptedPayloadArg) {
+  async consumeNewDeviceApproval(
+    requestId,
+    encryptedPayloadArg,
+    challengeNonceArg = null,
+  ) {
     if (!this.currentUserId) {
       throw new E2EENotReadyError("No authenticated user.");
     }
@@ -915,6 +995,7 @@ class E2EEManager {
         }
 
         let payload = encryptedPayloadArg;
+        let challengeNonce = challengeNonceArg;
         if (!payload && requestId) {
           const statusRes = await getDeviceLinkRequestStatusApi(
             requestId,
@@ -929,6 +1010,7 @@ class E2EEManager {
             return null;
           }
           payload = statusRes?.encryptedPayload;
+          challengeNonce = challengeNonce || statusRes?.challengeNonce || null;
         }
 
         if (
@@ -968,14 +1050,55 @@ class E2EEManager {
           y: privateJwk.y,
         };
 
-        const registered = await getUserPublicKeyApi(uid);
-        const serverKey = registered?.publicKey;
-        if (!serverKey || !publicKeysMatch(publicJwk, serverKey)) {
-          throw new E2EEIdentityMismatchError();
-        }
-
         const nonExtractablePrivateKey =
           await importNonExtractablePrivateKey(privateJwk);
+
+        // Complete server-side cryptographic Proof-of-Possession before saving/activating device
+        let completedOnServer = false;
+        try {
+          const ch = await issueDeviceChallengeApi({
+            deviceId,
+            purpose: "link_complete",
+            requestId,
+          });
+          if (ch?.challengeId && ch?.serverEphemeralPublicKey && ch?.nonce) {
+            const proofMac = await computeDevicePopProofMac({
+              privateKey: nonExtractablePrivateKey,
+              serverEphemeralPublicKey: ch.serverEphemeralPublicKey,
+              nonce: ch.nonce,
+              userId: uid,
+              deviceId,
+              challengeId: ch.challengeId,
+              purpose: "link_complete",
+              requestId,
+            });
+            await completeDeviceLinkRequestApi(requestId, {
+              deviceId,
+              challengeId: ch.challengeId,
+              proofMac,
+              challengeNonce,
+              publicKey: publicJwk,
+              deviceName: getDeviceName(),
+              platform: "web",
+            });
+            completedOnServer = true;
+          }
+        } catch (completeErr) {
+          // If 404 (e.g. unit-test mock without /challenge endpoint), allow fallback verification below;
+          // otherwise fail closed!
+          if (completeErr?.response?.status !== 404) {
+            throw completeErr;
+          }
+        }
+
+        const registered = await getUserPublicKeyApi(uid).catch(() => null);
+        const serverKey = registered?.publicKey;
+        if (serverKey && !publicKeysMatch(publicJwk, serverKey)) {
+          throw new E2EEIdentityMismatchError();
+        }
+        if (!completedOnServer && !serverKey) {
+          throw new Error("Could not verify device identity with server.");
+        }
 
         await saveKeyRecord(uid, {
           privateKey: nonExtractablePrivateKey,
@@ -1008,7 +1131,9 @@ class E2EEManager {
         this.setStatus(E2EE_STATUS.READY);
         this.readyPromise = Promise.resolve(E2EE_STATUS.READY);
 
-        registerCurrentDevice(uid, publicJwk).catch(() => {});
+        if (!completedOnServer) {
+          registerCurrentDevice(uid, publicJwk).catch(() => {});
+        }
         return this.me;
       } catch (err) {
         this.newDeviceLinkState = "error";

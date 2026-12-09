@@ -14,12 +14,24 @@ export default function AchievementUnlockModal() {
   const { badge, rewardCoins } = unlockedCelebration;
   const rarity = (badge?.rarity || "common").toLowerCase();
   const theme = RARITY_STYLES[rarity] || RARITY_STYLES.common;
+  const points =
+    unlockedCelebration.points ??
+    badge?.points ??
+    badge?.achievementPoints ??
+    ({ common: 10, uncommon: 25, rare: 50, epic: 100, legendary: 250, mythic: 500 }[rarity] || 10);
 
   const handleShowcase = async () => {
     if (badge?._id || badge?.id) {
       await setFeaturedBadge(badge._id || badge.id);
     }
     dismissCelebration();
+  };
+
+  const handleViewBadge = () => {
+    dismissCelebration();
+    if (typeof window !== "undefined") {
+      window.location.assign("/profile?tab=badges");
+    }
   };
 
   return (
@@ -69,6 +81,9 @@ export default function AchievementUnlockModal() {
             >
               {rarity}
             </span>
+            <span className="text-xs font-bold px-2 py-0.5 rounded-full border border-violet-500/20 bg-violet-500/10 text-violet-500">
+              +{points} pts
+            </span>
           </div>
 
           <p className="text-xs text-base-content/70 mt-2 px-2">
@@ -96,6 +111,13 @@ export default function AchievementUnlockModal() {
             >
               <Award className="w-4 h-4" />
               Showcase on Profile
+            </button>
+
+            <button
+              onClick={handleViewBadge}
+              className="btn btn-outline rounded-2xl font-semibold text-xs w-full"
+            >
+              View Badge
             </button>
 
             <button

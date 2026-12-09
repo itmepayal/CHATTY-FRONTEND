@@ -733,9 +733,10 @@ export default function NotificationsSection() {
       {/* =========================================================================
           5. NOTIFICATION PREVIEW PRIVACY
          ========================================================================= */}
+      <div id="message-preview" className="scroll-mt-24">
       <SettingsCard
-        title="Notification Preview Privacy"
-        subtitle="Control whether message content and sender names appear on lock screens and system banners."
+        title="Message Preview"
+        subtitle="Manage how message previews appear on lock screens and system banners."
       >
         <div className="py-2 space-y-3">
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
@@ -818,6 +819,7 @@ export default function NotificationsSection() {
           </div>
         </div>
       </SettingsCard>
+      </div>
 
       {/* =========================================================================
           6. DO NOT DISTURB & SCHEDULED QUIET HOURS

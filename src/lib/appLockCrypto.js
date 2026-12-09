@@ -101,12 +101,25 @@ export async function hashPinPbkdf2(pin, saltHex = null, iterations = 100000) {
   };
 }
 
+function constantTimeHexEqual(a, b) {
+  if (typeof a !== "string" || typeof b !== "string" || a.length !== b.length) {
+    return false;
+  }
+  let diff = 0;
+  for (let i = 0; i < a.length; i += 1) {
+    diff |= a.charCodeAt(i) ^ b.charCodeAt(i);
+  }
+  return diff === 0;
+}
+
 /**
  * Verifies a PIN against a stored verifier string.
  * Supports modern `pbkdf2:iterations:salt:hash` and legacy `salt:hash` formats.
  */
 export async function verifyPinPbkdf2(pin, storedVerifier) {
   if (!storedVerifier || typeof storedVerifier !== "string") return false;
+  const normalizedPin = typeof pin === "string" ? pin : String(pin ?? "");
+  if (!normalizedPin) return false;
 
   const parts = storedVerifier.split(":");
 
@@ -116,17 +129,23 @@ export async function verifyPinPbkdf2(pin, storedVerifier) {
     const saltHex = parts[2];
     const targetHash = parts[3];
 
-    const result = await hashPinPbkdf2(pin, saltHex, iterations);
-    return result.hashHex === targetHash;
+    const result = await hashPinPbkdf2(normalizedPin, saltHex, iterations);
+    return constantTimeHexEqual(
+      result.hashHex.toLowerCase(),
+      String(targetHash || "").toLowerCase(),
+    );
   }
 
   // Legacy SHA-256 fallback format: salt:hash
   if (parts.length === 2) {
     const [salt, storedHash] = parts;
     const enc = new TextEncoder();
-    const data = enc.encode(`${salt}:${pin}`);
+    const data = enc.encode(`${salt}:${normalizedPin}`);
     const hashBuf = await crypto.subtle.digest("SHA-256", data);
-    return bufToHex(hashBuf) === storedHash;
+    return constantTimeHexEqual(
+      bufToHex(hashBuf).toLowerCase(),
+      String(storedHash || "").toLowerCase(),
+    );
   }
 
   return false;

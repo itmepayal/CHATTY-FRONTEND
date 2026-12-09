@@ -2,7 +2,6 @@ import { useState, useEffect } from "react";
 import { motion, AnimatePresence } from "framer-motion";
 import { X, Lock, Delete, Loader2 } from "lucide-react";
 import { useChatLockStore } from "../../../store/useChatLockStore";
-import { customToast as toast } from "../../toast/customToastService";
 
 export default function ChatUnlockModal({ onUnlocked }) {
   const { activeLockModalChatId, closeUnlockModal, unlockChatWithPin } =
@@ -48,7 +47,6 @@ export default function ChatUnlockModal({ onUnlocked }) {
         if (onUnlocked) onUnlocked(activeLockModalChatId);
       } else {
         setShake(true);
-        toast.error("Incorrect PIN");
         setTimeout(() => {
           setPin("");
           setShake(false);

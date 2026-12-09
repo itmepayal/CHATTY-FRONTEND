@@ -8,22 +8,27 @@ export function DeviceLinkErrorState({
   retrying = false,
 }) {
   const isDenied = variant === "denied";
+  const isRevoked = variant === "revoked";
   const isExpired = variant === "expired";
 
-  const Icon = isDenied ? ShieldX : isExpired ? Clock : AlertTriangle;
-  const title = isDenied
-    ? "Request was denied"
-    : isExpired
-      ? "Approval timed out"
-      : "Could not approve this device";
+  const Icon = isDenied || isRevoked ? ShieldX : isExpired ? Clock : AlertTriangle;
+  const title = isRevoked
+    ? "Device removed from trusted list"
+    : isDenied
+      ? "Request was denied"
+      : isExpired
+        ? "Approval timed out"
+        : "Could not approve this device";
 
   const description =
     message ||
-    (isDenied
-      ? "Your other device blocked this login attempt. If that wasn't expected, sign back in and review your trusted devices."
-      : isExpired
-        ? "No response arrived within 5 minutes. You can send a new approval request."
-        : "Something went wrong while verifying this device. Please try again.");
+    (isRevoked
+      ? "This device was removed from your trusted devices. Sign back in to continue."
+      : isDenied
+        ? "Your other device blocked this login attempt. If that wasn't expected, sign back in and review your trusted devices."
+        : isExpired
+          ? "No response arrived within 5 minutes. You can send a new approval request."
+          : "Something went wrong while verifying this device. Please try again.");
 
   return (
     <div
@@ -32,7 +37,7 @@ export function DeviceLinkErrorState({
     >
       <div
         className={`flex h-14 w-14 items-center justify-center rounded-full ${
-          isDenied
+          isDenied || isRevoked
             ? "bg-error/15 text-error"
             : isExpired
               ? "bg-warning/15 text-warning"
@@ -50,7 +55,7 @@ export function DeviceLinkErrorState({
       </div>
 
       <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
-        {!isDenied && onRetry && (
+        {!isDenied && !isRevoked && onRetry && (
           <button
             type="button"
             onClick={onRetry}
@@ -67,7 +72,7 @@ export function DeviceLinkErrorState({
             type="button"
             onClick={onBackToLogin}
             className={`btn btn-sm gap-2 ${
-              isDenied ? "btn-primary" : "btn-ghost border border-base-300"
+              isDenied || isRevoked ? "btn-primary" : "btn-ghost border border-base-300"
             }`}
           >
             <LogOut className="h-4 w-4" />

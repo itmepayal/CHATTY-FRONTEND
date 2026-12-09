@@ -458,15 +458,22 @@ export const ProfileCardModal = ({ open, onClose, user }) => {
                 {/* State A: NOT CONNECTED */}
                 {relationshipState === "NOT_CONNECTED" && (
                   <div className="space-y-2 w-full">
-                    <button
-                      type="button"
-                      disabled={isActionLoading}
-                      onClick={handleSendRequest}
-                      className="btn btn-primary w-full rounded-xl gap-2 shadow-sm font-medium"
-                    >
-                      <UserPlus className="size-4.5" />
-                      <span>Add Contact</span>
-                    </button>
+                    {user?.canAddContact !== false ? (
+                      <button
+                        type="button"
+                        disabled={isActionLoading}
+                        onClick={handleSendRequest}
+                        className="btn btn-primary w-full rounded-xl gap-2 shadow-sm font-medium"
+                      >
+                        <UserPlus className="size-4.5" />
+                        <span>Add Contact</span>
+                      </button>
+                    ) : (
+                      <div className="flex items-center justify-center gap-2 rounded-xl border border-base-300 bg-base-200/60 px-3 py-2.5 text-xs text-base-content/60">
+                        <Ban className="size-4 shrink-0" />
+                        <span>Cannot add this user right now</span>
+                      </div>
+                    )}
                     <div className="grid grid-cols-3 gap-1.5 opacity-40 pointer-events-none">
                       <button
                         type="button"

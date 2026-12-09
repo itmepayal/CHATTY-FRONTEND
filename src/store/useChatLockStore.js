@@ -20,25 +20,36 @@ export const useChatLockStore = create((set, get) => ({
     set({
       unlockedInSession: new Set(),
       unlockTokens: {},
+      activeLockModalChatId: null,
     });
     try {
-      import("./useChatStore.js").then(({ useChatStore }) => {
-        useChatStore.setState({ messages: [] });
-      });
+      if (typeof sessionStorage !== "undefined") {
+        sessionStorage.removeItem("chatty:active-dm-id");
+        sessionStorage.removeItem("chatty:active-group-id");
+      }
+      import("./useChatStore.js")
+        .then(({ useChatStore }) => {
+          useChatStore.setState({ messages: [] });
+        })
+        .catch(() => {});
+      import("./useGroupStore.js")
+        .then(({ useGroupStore }) => {
+          useGroupStore.setState({
+            groupMessages: [],
+            pinnedMessages: [],
+            activeThread: null,
+          });
+        })
+        .catch(() => {});
     } catch {
       // Store cleanup is best effort during lock transitions.
     }
   },
 
   getUnlockToken: (chatId) => {
+    if (!chatId) return null;
     const tokens = get().unlockTokens;
-    if (chatId && tokens[String(chatId)]) {
-      return tokens[String(chatId)];
-    }
-    if (tokens["app"]) {
-      return tokens["app"];
-    }
-    return null;
+    return tokens[String(chatId)] || null;
   },
 
   openUnlockModal: (chatId) => {
@@ -220,7 +231,9 @@ export const useChatLockStore = create((set, get) => ({
 // Wire up Axios request interceptor token provider
 setUnlockTokenProvider((config) => {
   let chatId = null;
-  const matchMsg = config.url?.match(/\/messages\/([a-f0-9]{24})/i);
+  const matchMsg = config.url?.match(
+    /\/messages\/(?:(?:search|pinned|disappearing|seen|thread|schedule|location)\/)?([a-f0-9]{24})/i,
+  );
   const matchGrp = config.url?.match(/\/groups\/([a-f0-9]{24})/i);
   if (matchMsg) chatId = matchMsg[1];
   else if (matchGrp) chatId = matchGrp[1];

@@ -29,6 +29,7 @@ export const useSecurityStore = create((set, get) => ({
   sessionsError: null,
   revokingId: null,
   isRevokingOthers: false,
+  isUpdatingSessionLocation: false,
 
   fetchSessions: async () => {
     if (get().sessionsLoading) return;
@@ -45,6 +46,41 @@ export const useSecurityStore = create((set, get) => ({
       toast.error(msg);
     } finally {
       set({ sessionsLoading: false });
+    }
+  },
+
+  updateCurrentSessionLocation: async (location) => {
+    if (get().isUpdatingSessionLocation) return false;
+    set({ isUpdatingSessionLocation: true });
+    try {
+      const response = await axiosInstance.post("/auth/sessions/location", location, {
+        withCredentials: true,
+      });
+      const updatedLocation = response.data?.data?.location;
+      if (updatedLocation) {
+        set((state) => ({
+          sessions: state.sessions.map((session) =>
+            session.current
+              ? {
+                  ...session,
+                  location: updatedLocation.location,
+                  locationSource: updatedLocation.source,
+                  locationAccuracy: updatedLocation.accuracy,
+                  locationCapturedAt: updatedLocation.capturedAt,
+                  locationPermissionStatus: updatedLocation.permissionStatus,
+                }
+              : session,
+          ),
+        }));
+      }
+      await get().fetchSessions();
+      toast.success("This device's location was updated.");
+      return true;
+    } catch (err) {
+      toast.error(getErrorMessage(err, "Could not update this device's location."));
+      return false;
+    } finally {
+      set({ isUpdatingSessionLocation: false });
     }
   },
 

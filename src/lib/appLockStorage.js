@@ -30,12 +30,20 @@ function generateUuidV4() {
 export function getBrowserDeviceId() {
   try {
     if (typeof localStorage !== "undefined") {
+      // Unify with E2EE device identity so X-Device-Id matches Socket.IO and DeviceKey records
+      const e2eeId = localStorage.getItem("chatty_e2ee_device_id");
+      if (e2eeId && /^[A-Za-z0-9._:-]{8,128}$/.test(e2eeId.trim()) && e2eeId.trim() !== "device-session-fallback") {
+        localStorage.setItem(DEVICE_ID_STORAGE_KEY, e2eeId.trim());
+        return e2eeId.trim();
+      }
       const existing = localStorage.getItem(DEVICE_ID_STORAGE_KEY);
-      if (existing && /^[A-Za-z0-9._:-]{8,128}$/.test(existing.trim())) {
+      if (existing && /^[A-Za-z0-9._:-]{8,128}$/.test(existing.trim()) && existing.trim() !== "device-session-fallback") {
+        localStorage.setItem("chatty_e2ee_device_id", existing.trim());
         return existing.trim();
       }
       const created = generateUuidV4();
       localStorage.setItem(DEVICE_ID_STORAGE_KEY, created);
+      localStorage.setItem("chatty_e2ee_device_id", created);
       return created;
     }
   } catch {}
@@ -47,6 +55,7 @@ export function getBrowserDeviceId() {
 
 export const TIMEOUT_MS = {
   immediately: 0,
+  "30s": 30 * 1000,
   "1m": 60 * 1000,
   "5m": 5 * 60 * 1000,
   "15m": 15 * 60 * 1000,
@@ -86,12 +95,8 @@ export function setSessionUnlocked(userId, unlocked, timeoutMs = null) {
   try {
     if (typeof sessionStorage === "undefined") return;
     const key = getSessionUnlockedKey(userId);
-    if (unlocked) {
-      if (timeoutMs && timeoutMs > 0) {
-        sessionStorage.setItem(key, String(Date.now() + timeoutMs));
-      } else {
-        sessionStorage.setItem(key, "true");
-      }
+    if (unlocked && timeoutMs && timeoutMs > 0) {
+      sessionStorage.setItem(key, String(Date.now() + timeoutMs));
     } else {
       sessionStorage.removeItem(key);
       sessionStorage.removeItem(SESSION_UNLOCKED_KEY);
