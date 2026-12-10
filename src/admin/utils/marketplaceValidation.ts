@@ -68,5 +68,8 @@ export function validateWalletCreditForm(form: {
 
   const coins = validatePositiveWholeCoins(form.amount);
   if (!coins.valid) errors.amount = coins.error || "Invalid coin amount.";
+  if (!String(form.reason || "").trim() || String(form.reason || "").trim().length < 5) {
+    errors.reason = "Enter an audit reason (at least 5 characters).";
+  }
   return errors;
 }

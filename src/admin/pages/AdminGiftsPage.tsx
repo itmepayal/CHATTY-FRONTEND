@@ -75,11 +75,19 @@ export const AdminGiftsPage: React.FC = () => {
     userId: "",
     amount: "100",
     reason: "",
+    direction: "credit" as "credit" | "debit",
   });
   const [creditErrors, setCreditErrors] = useState<Record<string, string>>({});
 
   const [deleteTarget, setDeleteTarget] = useState<any | null>(null);
   const [submitting, setSubmitting] = useState(false);
+  const [coinConfig, setCoinConfig] = useState<any | null>(null);
+  const [coinCampaigns, setCoinCampaigns] = useState<any[]>([]);
+  const [coinRewardMonitor, setCoinRewardMonitor] = useState<{ recentClaims: any[]; suspicious: any[] } | null>(null);
+  const [walletLookupId, setWalletLookupId] = useState("");
+  const [walletLookup, setWalletLookup] = useState<any | null>(null);
+  const [coinCampaignForm, setCoinCampaignForm] = useState({ slug: "", title: "", description: "", rewardAmount: "100", startsAt: "", endsAt: "", maxClaims: "0", minAccountAgeDays: "0" });
+  const [coinGroupGrant, setCoinGroupGrant] = useState({ target: "active_users" as "active_users" | "user_ids", userIds: "", amount: "100", reason: "" });
 
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -137,6 +145,61 @@ export const AdminGiftsPage: React.FC = () => {
   useEffect(() => {
     loadGifts();
   }, [loadGifts]);
+
+  const loadCoinEconomy = useCallback(async () => {
+    try {
+      const [config, campaigns, monitor] = await Promise.all([adminApi.getCoinEconomyConfig(), adminApi.getCoinCampaigns(), adminApi.getCoinRewardMonitor()]);
+      setCoinConfig(config);
+      setCoinCampaigns(campaigns || []);
+      setCoinRewardMonitor(monitor);
+    } catch (err) {
+      toast.error(getErrorMessage(err, "Could not load coin economy settings."));
+    }
+  }, []);
+  useEffect(() => { void loadCoinEconomy(); }, [loadCoinEconomy]);
+
+  const saveCoinConfig = async () => {
+    if (!coinConfig || submitting) return;
+    setSubmitting(true);
+    try {
+      const saved = await adminApi.updateCoinEconomyConfig({ enabled: coinConfig.enabled, starterReward: Number(coinConfig.starterReward), dailyLogin: coinConfig.dailyLogin, dailyCheckIn: coinConfig.dailyCheckIn, referral: coinConfig.referral, policies: coinConfig.policies, reason: "Admin updated coin economy settings" });
+      setCoinConfig(saved);
+      toast.success("Coin economy settings saved and audited.");
+    } catch (err) { toast.error(getErrorMessage(err)); }
+    finally { setSubmitting(false); }
+  };
+
+  const createCoinCampaign = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      await adminApi.createCoinCampaign({ ...coinCampaignForm, rewardAmount: Number(coinCampaignForm.rewardAmount), maxClaims: Number(coinCampaignForm.maxClaims), minAccountAgeDays: Number(coinCampaignForm.minAccountAgeDays), startsAt: new Date(coinCampaignForm.startsAt).toISOString(), endsAt: new Date(coinCampaignForm.endsAt).toISOString(), enabled: true });
+      setCoinCampaignForm({ slug: "", title: "", description: "", rewardAmount: "100", startsAt: "", endsAt: "", maxClaims: "0", minAccountAgeDays: "0" });
+      await loadCoinEconomy();
+      toast.success("Campaign created and audited.");
+    } catch (err) { toast.error(getErrorMessage(err)); }
+    finally { setSubmitting(false); }
+  };
+
+  const grantCoinGroup = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (submitting) return;
+    setSubmitting(true);
+    try {
+      const userIds = coinGroupGrant.userIds.split(/[\s,]+/).map((id) => id.trim()).filter(Boolean);
+      const result = await adminApi.grantCoinGroup({ target: coinGroupGrant.target, userIds: coinGroupGrant.target === "user_ids" ? userIds : undefined, amount: Number(coinGroupGrant.amount), reason: coinGroupGrant.reason.trim() });
+      toast.success(`Coin grant completed for ${result.completed}/${result.requested} users.`);
+      setCoinGroupGrant((current) => ({ ...current, userIds: "", reason: "" }));
+    } catch (err) { toast.error(getErrorMessage(err)); }
+    finally { setSubmitting(false); }
+  };
+
+  const lookupCoinWallet = async (e: React.FormEvent) => {
+    e.preventDefault();
+    try { setWalletLookup(await adminApi.getUserWalletHistory(walletLookupId.trim())); }
+    catch (err) { setWalletLookup(null); toast.error(getErrorMessage(err, "Could not load wallet.")); }
+  };
 
   const openCreateModal = () => {
     setEditingGift(null);
@@ -217,14 +280,15 @@ export const AdminGiftsPage: React.FC = () => {
     setSubmitting(true);
     try {
       const amount = Number(creditForm.amount.trim());
-      await adminApi.creditWalletCoins({
+      await adminApi.adjustUserCoins({
         userId: creditForm.userId.trim(),
         amount,
-        reason: creditForm.reason.trim() || "Admin coin adjustment",
+        direction: creditForm.direction,
+        reason: creditForm.reason.trim(),
       });
-      toast.success(`Credited ${amount} coins (audit logged)`);
+      toast.success(`${creditForm.direction === "credit" ? "Credited" : "Debited"} ${amount} coins (audit logged)`);
       setCreditOpen(false);
-      setCreditForm({ userId: "", amount: "100", reason: "" });
+      setCreditForm({ userId: "", amount: "100", reason: "", direction: "credit" });
       setCreditErrors({});
     } catch (err) {
       toast.error(getErrorMessage(err));
@@ -294,7 +358,7 @@ export const AdminGiftsPage: React.FC = () => {
               className="btn btn-sm btn-outline border-base-300 rounded-xl"
             >
               <Coins className="size-3.5" />
-              Credit User Wallet
+              Adjust User Wallet
             </button>
             <button
               type="button"
@@ -307,6 +371,67 @@ export const AdminGiftsPage: React.FC = () => {
           </>
         }
       />
+
+      <section className="admin-surface p-4 sm:p-5 space-y-4">
+        <div className="flex items-start justify-between gap-3">
+          <div><h2 className="font-bold text-base">Coin earning controls</h2><p className="text-xs text-base-content/60">Configure server-backed rewards and promotional campaigns. Changes are audited.</p></div>
+          <button type="button" disabled={!coinConfig || submitting} onClick={() => void saveCoinConfig()} className="btn btn-sm btn-primary rounded-xl">Save settings</button>
+        </div>
+        {!coinConfig ? <AdminLoadingSkeleton cards={1} rows={2} /> : <>
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+            <label className="label cursor-pointer justify-start gap-2 rounded-xl border border-base-300 p-3"><input type="checkbox" className="checkbox checkbox-sm checkbox-primary" checked={Boolean(coinConfig.enabled)} onChange={(e) => setCoinConfig((c: any) => ({ ...c, enabled: e.target.checked }))} /><span className="label-text">Coin rewards enabled</span></label>
+            <label className="form-control"><span className="label-text text-xs">Starter reward</span><input className="input input-bordered input-sm rounded-xl" type="number" min="0" value={coinConfig.starterReward ?? 0} onChange={(e) => setCoinConfig((c: any) => ({ ...c, starterReward: Number(e.target.value) }))} /></label>
+            <label className="form-control"><span className="label-text text-xs">Daily login Coins</span><input className="input input-bordered input-sm rounded-xl" type="number" min="0" value={coinConfig.dailyLogin?.amount ?? 0} onChange={(e) => setCoinConfig((c: any) => ({ ...c, dailyLogin: { ...c.dailyLogin, amount: Number(e.target.value) } }))} /></label>
+            <label className="label cursor-pointer justify-start gap-2 rounded-xl border border-base-300 p-3"><input type="checkbox" className="checkbox checkbox-sm checkbox-primary" checked={Boolean(coinConfig.dailyLogin?.enabled)} onChange={(e) => setCoinConfig((c: any) => ({ ...c, dailyLogin: { ...c.dailyLogin, enabled: e.target.checked } }))} /><span className="label-text">Daily login enabled</span></label>
+            <label className="form-control"><span className="label-text text-xs">Check-in base Coins</span><input className="input input-bordered input-sm rounded-xl" type="number" min="0" value={coinConfig.dailyCheckIn?.baseAmount ?? 0} onChange={(e) => setCoinConfig((c: any) => ({ ...c, dailyCheckIn: { ...c.dailyCheckIn, baseAmount: Number(e.target.value) } }))} /></label>
+            <label className="label cursor-pointer justify-start gap-2 rounded-xl border border-base-300 p-3"><input type="checkbox" className="checkbox checkbox-sm checkbox-primary" checked={Boolean(coinConfig.dailyCheckIn?.enabled)} onChange={(e) => setCoinConfig((c: any) => ({ ...c, dailyCheckIn: { ...c.dailyCheckIn, enabled: e.target.checked } }))} /><span className="label-text">Daily check-in enabled</span></label>
+            {(coinConfig.dailyCheckIn?.streakRewards || []).map((reward: any, index: number) => <div key={`streak-${index}`} className="grid grid-cols-2 gap-2 rounded-xl border border-base-300 p-3"><label className="form-control"><span className="label-text text-xs">Streak day</span><input className="input input-bordered input-sm rounded-xl" type="number" min="1" value={reward.day} onChange={(e) => setCoinConfig((c: any) => ({ ...c, dailyCheckIn: { ...c.dailyCheckIn, streakRewards: c.dailyCheckIn.streakRewards.map((item: any, i: number) => i === index ? { ...item, day: Number(e.target.value) } : item) } }))} /></label><label className="form-control"><span className="label-text text-xs">Reward Coins</span><input className="input input-bordered input-sm rounded-xl" type="number" min="0" value={reward.amount} onChange={(e) => setCoinConfig((c: any) => ({ ...c, dailyCheckIn: { ...c.dailyCheckIn, streakRewards: c.dailyCheckIn.streakRewards.map((item: any, i: number) => i === index ? { ...item, amount: Number(e.target.value) } : item) } }))} /></label></div>)}
+            <button type="button" className="btn btn-sm btn-outline rounded-xl" onClick={() => setCoinConfig((c: any) => ({ ...c, dailyCheckIn: { ...c.dailyCheckIn, streakRewards: [...(c.dailyCheckIn?.streakRewards || []), { day: 3, amount: 50 }] } }))}>Add streak milestone</button>
+            <label className="label cursor-pointer justify-start gap-2 rounded-xl border border-base-300 p-3"><input type="checkbox" className="checkbox checkbox-sm checkbox-primary" checked={Boolean(coinConfig.referral?.enabled)} onChange={(e) => setCoinConfig((c: any) => ({ ...c, referral: { ...c.referral, enabled: e.target.checked } }))} /><span className="label-text">Referral rewards enabled</span></label>
+            <label className="form-control"><span className="label-text text-xs">Referral inviter reward</span><input className="input input-bordered input-sm rounded-xl" type="number" min="0" value={coinConfig.referral?.inviterAmount ?? 0} onChange={(e) => setCoinConfig((c: any) => ({ ...c, referral: { ...c.referral, inviterAmount: Number(e.target.value) } }))} /></label>
+            <label className="form-control"><span className="label-text text-xs">Referral invitee reward</span><input className="input input-bordered input-sm rounded-xl" type="number" min="0" value={coinConfig.referral?.inviteeAmount ?? 0} onChange={(e) => setCoinConfig((c: any) => ({ ...c, referral: { ...c.referral, inviteeAmount: Number(e.target.value) } }))} /></label>
+            <label className="form-control"><span className="label-text text-xs">Referral minimum account age (days)</span><input className="input input-bordered input-sm rounded-xl" type="number" min="0" value={coinConfig.referral?.minAccountAgeDays ?? 0} onChange={(e) => setCoinConfig((c: any) => ({ ...c, referral: { ...c.referral, minAccountAgeDays: Number(e.target.value) } }))} /></label>
+            <label className="form-control"><span className="label-text text-xs">Referral verified messages</span><input className="input input-bordered input-sm rounded-xl" type="number" min="0" value={coinConfig.referral?.minMessages ?? 0} onChange={(e) => setCoinConfig((c: any) => ({ ...c, referral: { ...c.referral, minMessages: Number(e.target.value) } }))} /></label>
+            <label className="form-control"><span className="label-text text-xs">Daily earning cap per user</span><input className="input input-bordered input-sm rounded-xl" type="number" min="0" value={coinConfig.policies?.maxRewardPerDay ?? 0} onChange={(e) => setCoinConfig((c: any) => ({ ...c, policies: { ...c.policies, maxRewardPerDay: Number(e.target.value) } }))} /></label>
+            <label className="form-control"><span className="label-text text-xs">Lifetime reward cap per user</span><input className="input input-bordered input-sm rounded-xl" type="number" min="0" value={coinConfig.policies?.maxRewardPerUser ?? 0} onChange={(e) => setCoinConfig((c: any) => ({ ...c, policies: { ...c.policies, maxRewardPerUser: Number(e.target.value) } }))} /></label>
+          </div>
+          <p className="text-[11px] text-base-content/60">Coin expiry and transfers remain disabled by the wallet policy; the current ledger cannot safely expire or transfer coin lots.</p>
+        </>}
+      </section>
+
+      <section className="admin-surface p-4 sm:p-5 space-y-4">
+        <div><h2 className="font-bold text-base">Promotional coin campaigns</h2><p className="text-xs text-base-content/60">Campaign claims enforce start/end time, account age, one claim per user, and optional maximum claims.</p></div>
+        <form onSubmit={createCoinCampaign} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
+          {([ ["slug", "Slug"], ["title", "Title"], ["description", "Description"], ["rewardAmount", "Reward Coins"], ["startsAt", "Starts at"], ["endsAt", "Ends at"], ["maxClaims", "Max claims (0 = unlimited)"], ["minAccountAgeDays", "Min account age (days)"] ] as const).map(([key, label]) => <label key={key} className="form-control"><span className="label-text text-xs">{label}</span><input required={key !== "maxClaims" && key !== "minAccountAgeDays"} type={key === "startsAt" || key === "endsAt" ? "datetime-local" : ["rewardAmount", "maxClaims", "minAccountAgeDays"].includes(key) ? "number" : "text"} min={["rewardAmount", "maxClaims", "minAccountAgeDays"].includes(key) ? 0 : undefined} value={coinCampaignForm[key]} onChange={(e) => setCoinCampaignForm((f) => ({ ...f, [key]: e.target.value }))} className="input input-bordered input-sm rounded-xl" /></label>)}
+          <div className="flex items-end"><button type="submit" disabled={submitting} className="btn btn-sm btn-primary rounded-xl">Create campaign</button></div>
+        </form>
+        <div className="divide-y divide-base-300/70">{coinCampaigns.map((campaign) => <div key={campaign._id} className="flex items-center justify-between gap-3 py-2"><div><p className="text-sm font-semibold">{campaign.title} · {campaign.rewardAmount} Coins</p><p className="text-xs text-base-content/60">{new Date(campaign.startsAt).toLocaleString()} – {new Date(campaign.endsAt).toLocaleString()} · {campaign.claimedCount}/{campaign.maxClaims || "∞"} claims</p></div><button type="button" disabled={submitting} onClick={async () => { try { await adminApi.setCoinCampaignStatus(campaign._id, !campaign.enabled); await loadCoinEconomy(); } catch (err) { toast.error(getErrorMessage(err)); } }} className="btn btn-xs btn-outline rounded-lg">{campaign.enabled ? "Disable" : "Enable"}</button></div>)}{coinCampaigns.length === 0 && <p className="py-3 text-xs text-base-content/60">No coin campaigns created.</p>}</div>
+      </section>
+
+      <section className="admin-surface p-4 sm:p-5 space-y-3">
+        <div><h2 className="font-bold text-base">Admin group reward</h2><p className="text-xs text-base-content/60">Distribute an audited reward to up to 500 active users or selected user IDs. Per-user earning caps still apply.</p></div>
+        <form onSubmit={grantCoinGroup} className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 items-end">
+          <label className="form-control"><span className="label-text text-xs">Recipients</span><select value={coinGroupGrant.target} onChange={(e) => setCoinGroupGrant((c) => ({ ...c, target: e.target.value as "active_users" | "user_ids" }))} className="select select-bordered select-sm rounded-xl"><option value="active_users">Active users (first 500)</option><option value="user_ids">User IDs</option></select></label>
+          {coinGroupGrant.target === "user_ids" && <label className="form-control"><span className="label-text text-xs">User IDs (comma or space separated)</span><input value={coinGroupGrant.userIds} onChange={(e) => setCoinGroupGrant((c) => ({ ...c, userIds: e.target.value }))} className="input input-bordered input-sm rounded-xl font-mono" required /></label>}
+          <label className="form-control"><span className="label-text text-xs">Coins per user</span><input type="number" min="1" value={coinGroupGrant.amount} onChange={(e) => setCoinGroupGrant((c) => ({ ...c, amount: e.target.value }))} className="input input-bordered input-sm rounded-xl" required /></label>
+          <label className="form-control"><span className="label-text text-xs">Audit reason</span><input value={coinGroupGrant.reason} onChange={(e) => setCoinGroupGrant((c) => ({ ...c, reason: e.target.value }))} className="input input-bordered input-sm rounded-xl" required minLength={5} /></label>
+          <div><button type="submit" disabled={submitting} className="btn btn-sm btn-primary rounded-xl">Grant coins</button></div>
+        </form>
+      </section>
+
+      <section className="admin-surface p-4 sm:p-5 space-y-3">
+        <div><h2 className="font-bold text-base">User wallet lookup</h2><p className="text-xs text-base-content/60">Review a user’s current balance and latest coin transactions.</p></div>
+        <form onSubmit={lookupCoinWallet} className="flex flex-col sm:flex-row gap-2"><input value={walletLookupId} onChange={(e) => setWalletLookupId(e.target.value)} placeholder="User MongoDB ID" className="input input-bordered input-sm rounded-xl sm:max-w-md font-mono" required /><button className="btn btn-sm btn-outline rounded-xl">Load wallet</button></form>
+        {walletLookup && <div className="rounded-xl border border-base-300 p-3 space-y-2"><div className="flex flex-wrap justify-between gap-2"><p className="font-semibold text-sm">{walletLookup.user.fullName || walletLookup.user.username} · {walletLookup.wallet.balance.toLocaleString()} Coins</p><p className="text-xs text-base-content/60">Earned {walletLookup.wallet.totalCredits?.toLocaleString() ?? 0} · Spent {walletLookup.wallet.totalSpent?.toLocaleString() ?? 0}</p></div><div className="divide-y divide-base-300/70">{walletLookup.transactions.items.map((tx: any) => <div key={tx._id} className="flex justify-between gap-2 py-1.5 text-xs"><span>{tx.type.replace(/_/g, " ")} · {new Date(tx.createdAt).toLocaleString()} · {tx.status}</span><span className="font-semibold">{tx.direction === "credit" ? "+" : "−"}{tx.amount}</span></div>)}</div></div>}
+      </section>
+
+      <section className="admin-surface p-4 sm:p-5 space-y-3">
+        <div><h2 className="font-bold text-base">Reward activity monitor</h2><p className="text-xs text-base-content/60">Recent claims and referral patterns that may need review.</p></div>
+        {!coinRewardMonitor ? <AdminLoadingSkeleton cards={1} rows={2} /> : <>
+          <p className="text-xs">Suspicious referral clusters: <strong>{coinRewardMonitor.suspicious.length}</strong></p>
+          <div className="divide-y divide-base-300/70">{coinRewardMonitor.recentClaims.slice(0, 8).map((claim) => <div key={claim._id} className="flex justify-between gap-2 py-1.5 text-xs"><span>{claim.userId?.username || claim.userId?._id || "User"} · {claim.category} · {claim.status}</span><span className="font-semibold">{claim.amount} Coins</span></div>)}{coinRewardMonitor.recentClaims.length === 0 && <p className="py-2 text-xs text-base-content/60">No reward claims recorded.</p>}</div>
+        </>}
+      </section>
 
       {/* Real Catalog KPIs */}
       <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-4">
@@ -695,13 +820,13 @@ export const AdminGiftsPage: React.FC = () => {
       <AdminModal
         open={creditOpen}
         onClose={() => !submitting && setCreditOpen(false)}
-        title="Credit User Wallet Coins"
-        subtitle="Backend enforces positive whole-integer amounts and logs AdminAuditLog."
+        title="Adjust User Wallet Coins"
+        subtitle="Credits and debits are recorded in the wallet ledger with a required audit reason."
       >
         <form onSubmit={handleCreditCoins} noValidate className="space-y-3 text-sm">
           <div className="rounded-xl border border-base-300/80 bg-base-200/40 px-3 py-2 flex items-center gap-2 text-xs text-base-content/75">
             <ShieldCheck className="size-4 text-success shrink-0" />
-            <span>Audited action (`wallet.credit`) verified server-side.</span>
+            <span>Permission checked server-side; adjustment is audited and recorded as a wallet transaction.</span>
           </div>
 
           <AdminFormField label="Recipient User ID" required error={creditErrors.userId}>
@@ -715,6 +840,13 @@ export const AdminGiftsPage: React.FC = () => {
               placeholder="24-character MongoDB ObjectId..."
               className="input input-bordered input-sm w-full rounded-xl font-mono"
             />
+          </AdminFormField>
+
+          <AdminFormField label="Adjustment" required>
+            <select value={creditForm.direction} onChange={(e) => setCreditForm((f) => ({ ...f, direction: e.target.value as "credit" | "debit" }))} className="select select-bordered select-sm w-full rounded-xl">
+              <option value="credit">Credit Coins</option>
+              <option value="debit">Debit Coins</option>
+            </select>
           </AdminFormField>
 
           <AdminFormField
@@ -734,12 +866,12 @@ export const AdminGiftsPage: React.FC = () => {
             />
           </AdminFormField>
 
-          <AdminFormField label="Audit Reason">
+          <AdminFormField label="Audit Reason" required error={creditErrors.reason}>
             <input
               type="text"
               value={creditForm.reason}
               onChange={(e) => setCreditForm((f) => ({ ...f, reason: e.target.value }))}
-              placeholder="Promotional grant / refund..."
+              placeholder="Promotional grant / correction..."
               className="input input-bordered input-sm w-full rounded-xl"
             />
           </AdminFormField>
@@ -754,7 +886,7 @@ export const AdminGiftsPage: React.FC = () => {
               Cancel
             </button>
             <button type="submit" disabled={submitting} className="btn btn-primary btn-sm rounded-xl">
-              {submitting ? "Crediting..." : "Credit Wallet"}
+              {submitting ? "Saving..." : "Apply Adjustment"}
             </button>
           </div>
         </form>

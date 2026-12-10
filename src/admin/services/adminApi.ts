@@ -1094,6 +1094,43 @@ export const adminApi = {
     return unwrap<Record<string, any>>(res);
   },
 
+  async getCoinEconomyConfig() {
+    const res = await axiosInstance.get("/admin/coin-economy/config", { withCredentials: true, headers: authHeaders() });
+    return unwrap<Record<string, any>>(res);
+  },
+  async updateCoinEconomyConfig(payload: Record<string, unknown>) {
+    const res = await axiosInstance.patch("/admin/coin-economy/config", payload, { withCredentials: true, headers: authHeaders() });
+    return unwrap<Record<string, any>>(res);
+  },
+  async getCoinCampaigns() {
+    const res = await axiosInstance.get("/admin/coin-economy/campaigns", { withCredentials: true, headers: authHeaders() });
+    return unwrap<any[]>(res);
+  },
+  async createCoinCampaign(payload: Record<string, unknown>) {
+    const res = await axiosInstance.post("/admin/coin-economy/campaigns", payload, { withCredentials: true, headers: authHeaders() });
+    return unwrap<Record<string, any>>(res);
+  },
+  async setCoinCampaignStatus(id: string, enabled: boolean) {
+    const res = await axiosInstance.patch(`/admin/coin-economy/campaigns/${encodeURIComponent(id)}`, { enabled }, { withCredentials: true, headers: authHeaders() });
+    return unwrap<Record<string, any>>(res);
+  },
+  async grantCoinGroup(payload: { target: "active_users" | "user_ids"; userIds?: string[]; amount: number; reason: string }) {
+    const res = await axiosInstance.post("/admin/coin-economy/grants", payload, { withCredentials: true, headers: authHeaders() });
+    return unwrap<{ requested: number; completed: number; failed: number }>(res);
+  },
+  async adjustUserCoins(payload: { userId: string; amount: number; direction: "credit" | "debit"; reason: string }) {
+    const res = await axiosInstance.post("/admin/coin-economy/adjust", payload, { withCredentials: true, headers: authHeaders() });
+    return unwrap<Record<string, any>>(res);
+  },
+  async getCoinRewardMonitor() {
+    const res = await axiosInstance.get("/admin/coin-economy/monitor", { withCredentials: true, headers: authHeaders() });
+    return unwrap<{ recentClaims: any[]; suspicious: any[] }>(res);
+  },
+  async getUserWalletHistory(userId: string) {
+    const res = await axiosInstance.get(`/admin/coin-economy/users/${encodeURIComponent(userId)}/wallet`, { params: { page: 1, limit: 20 }, withCredentials: true, headers: authHeaders() });
+    return unwrap<{ user: Record<string, any>; wallet: Record<string, any>; transactions: { items: any[] } }>(res);
+  },
+
   // Badges (Enterprise Super Admin Governance)
   async getBadgesCatalog() {
     const res = await axiosInstance.get("/badges/catalog", {

@@ -265,7 +265,7 @@ const AvatarPicker = memo(({ file, onFile }) => {
   );
 });
 
-const RegisterForm = () => {
+const RegisterForm = ({ referralCode }) => {
   const register = useAuthStore((s) => s.register);
   const isSigninUp = useAuthStore((s) => s.isSigninUp);
 
@@ -340,6 +340,7 @@ const RegisterForm = () => {
       Object.entries({ ...formData, avatar }).forEach(([key, value]) => {
         if (value) form.append(key, value);
       });
+      if (referralCode) form.append("referralCode", referralCode);
       await register(form);
       clearForm();
     } catch (error) {
@@ -511,7 +512,7 @@ const RegisterPage = () => {
               )}
             </header>
 
-            <RegisterForm />
+            <RegisterForm referralCode={searchParams.get("ref") || searchParams.get("referralCode")} />
 
             {showRegisterHeader && (
               <p className="text-center text-sm text-base-content/60">
