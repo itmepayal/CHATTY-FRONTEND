@@ -244,7 +244,7 @@ const App = () => {
       const eventUserId = String(payload?.userId ?? "");
       const currentUserId = String(authUser?._id ?? authUser?.id ?? "");
       if (eventUserId && currentUserId && eventUserId !== currentUserId) return;
-      useAppearanceStore.getState().applyRemoteAppearance(payload?.appearance ?? payload);
+      useAppearanceStore.getState().applyRemoteAppearance(payload);
     };
     const onRelationshipBadgeInvalidate = (payload) => {
       const targetUid = payload?.userId || payload?.contactId || payload?.blockedUserId;

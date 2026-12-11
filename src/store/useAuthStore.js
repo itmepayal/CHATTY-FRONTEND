@@ -678,6 +678,12 @@ export const useAuthStore = create((set, get) => ({
       timeout: 20000,
     });
 
+    socket.on("chat-preferences:updated", (payload) => {
+      const authUid = get().authUser?._id ?? get().authUser?.id;
+      if (!authUid || String(payload?.userId ?? "") !== String(authUid)) return;
+      useChatPrefsStore.getState().applyRemoteUpdate(payload);
+    });
+
     socket.on("connect", () => {
       console.log("socket connected:", socket.id);
       set({ isSocketConnected: true, isSocketConnecting: false });
@@ -686,6 +692,8 @@ export const useAuthStore = create((set, get) => ({
       if (devId) {
         socket.emit("device:identify", { deviceId: devId });
       }
+      void useChatPrefsStore.getState().fetchChatPrefs();
+      void useAppearanceStore.getState().fetchAppearance();
       window.dispatchEvent(new CustomEvent("chatty:socket-connected"));
       void e2eeManager.refreshPendingApprovalRequests();
       import("./useChatStore.js")

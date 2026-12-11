@@ -70,6 +70,7 @@ const queueSave = (key, value) => {
 
 export const useAppearanceStore = create((set, get) => ({
   appearance: { ...APPEARANCE_DEFAULTS, theme: getCachedTheme() },
+  appearanceVersion: 0,
   isLoading: false,
   isSaving: false,
 
@@ -91,10 +92,11 @@ export const useAppearanceStore = create((set, get) => ({
           try {
             const pendingRes = await axiosInstance.patch("/users/appearance", { theme: pendingTheme });
             if (requestSequence !== fetchSequence || requestUserId !== activeUserId) return;
-            const saved = pendingRes?.data?.data?.appearance ?? pendingRes?.data?.data ?? {};
+            const body = pendingRes?.data?.data ?? pendingRes?.data ?? {};
+            const saved = body.appearance ? { ...body.appearance, version: body.version, updatedAt: body.updatedAt } : body;
             const merged = { ...confirmedAppearance, ...saved, theme: saved.theme ?? pendingTheme };
             confirmedAppearance = merged;
-            set({ appearance: merged });
+            set({ appearance: merged, appearanceVersion: Number(saved.version ?? get().appearanceVersion) });
             applyTheme(merged.theme, requestUserId);
             localStorage.removeItem(`${PENDING_THEME_PREFIX}${requestUserId}`);
             return;
@@ -114,11 +116,13 @@ export const useAppearanceStore = create((set, get) => ({
         withCredentials: true,
       });
       if (requestSequence !== fetchSequence || requestUserId !== activeUserId) return;
-      const data = res?.data?.data?.appearance ?? res?.data?.data ?? {};
+      const body = res?.data?.data ?? res?.data ?? {};
+      const data = body.appearance ? { ...body.appearance, version: body.version, updatedAt: body.updatedAt } : body;
+      if (Number(data.version ?? 0) < get().appearanceVersion) return;
       if (data.density === "cozy") data.density = "comfortable";
       const merged = { ...APPEARANCE_DEFAULTS, ...data };
       confirmedAppearance = merged;
-      set({ appearance: merged });
+      set({ appearance: merged, appearanceVersion: Number(data.version ?? get().appearanceVersion) });
       applyTheme(merged.theme);
     } catch (err) {
       if (requestSequence === fetchSequence && requestUserId === activeUserId) {
@@ -136,6 +140,7 @@ export const useAppearanceStore = create((set, get) => ({
     }
     if (!VALID_VALUES[key]?.has(normalized)) return;
 
+    fetchSequence++;
     const revision = ++revisions[key];
     const userId = activeUserId;
 
@@ -146,13 +151,16 @@ export const useAppearanceStore = create((set, get) => ({
     set({ isSaving: true });
     try {
       const res = await queueSave(key, normalized);
-      const saved = res?.data?.data?.appearance ?? res?.data?.data ?? {};
+      const body = res?.data?.data ?? res?.data ?? {};
+      const saved = body.appearance ? { ...body.appearance, version: body.version, updatedAt: body.updatedAt } : body;
       if (activeUserId === userId && revisions[key] === revision) {
         const savedVal = saved[key] === "cozy" ? "comfortable" : (saved[key] ?? normalized);
-        confirmedAppearance = {
-          ...confirmedAppearance,
-          [key]: savedVal,
-        };
+        if (Number(saved.version ?? get().appearanceVersion) >= get().appearanceVersion) {
+          confirmedAppearance = { ...confirmedAppearance, ...saved, [key]: savedVal };
+          set({ appearanceVersion: Number(saved.version ?? get().appearanceVersion) });
+        } else {
+          confirmedAppearance = { ...confirmedAppearance, [key]: savedVal };
+        }
         const appearance = {
           ...get().appearance,
           [key]: confirmedAppearance[key],
@@ -195,6 +203,7 @@ export const useAppearanceStore = create((set, get) => ({
   },
 
   resetAppearance: async () => {
+    fetchSequence++;
     const userId = activeUserId;
     Object.keys(revisions).forEach((k) => revisions[k]++);
 
@@ -208,7 +217,8 @@ export const useAppearanceStore = create((set, get) => ({
     try {
       const res = await axiosInstance.patch("/users/appearance", defaults);
       if (activeUserId !== userId) return;
-      const saved = res?.data?.data?.appearance ?? res?.data?.data ?? {};
+      const body = res?.data?.data ?? res?.data ?? {};
+      const saved = body.appearance ? { ...body.appearance, version: body.version, updatedAt: body.updatedAt } : body;
       confirmedAppearance = { ...defaults, ...saved };
       if (userId) {
         try {
@@ -217,7 +227,7 @@ export const useAppearanceStore = create((set, get) => ({
           // Ignore local cache cleanup failures after a successful reset.
         }
       }
-      set({ appearance: confirmedAppearance });
+      set({ appearance: confirmedAppearance, appearanceVersion: Number(saved.version ?? get().appearanceVersion) });
       applyTheme(confirmedAppearance.theme);
     } catch (err) {
       if (activeUserId !== userId) return;
@@ -250,6 +260,7 @@ export const useAppearanceStore = create((set, get) => ({
     pendingSaves = 0;
     set({
       appearance: { ...APPEARANCE_DEFAULTS, theme },
+      appearanceVersion: 0,
       isSaving: false,
       isLoading: false,
     });
@@ -261,9 +272,14 @@ export const useAppearanceStore = create((set, get) => ({
     if (!data || typeof data !== "object") return;
     const rawTheme = data.theme;
     if (!VALID_THEMES.has(rawTheme)) return;
+    const hasVersion = raw?.version !== undefined || data.version !== undefined;
+    const incomingVersion = Number(raw?.version ?? data.version ?? 0);
+    if (hasVersion && incomingVersion < get().appearanceVersion) return;
+    fetchSequence++;
+    let hasPendingTheme = false;
     if (activeUserId) {
       try {
-        if (localStorage.getItem(`${PENDING_THEME_PREFIX}${activeUserId}`)) return;
+        hasPendingTheme = Boolean(localStorage.getItem(`${PENDING_THEME_PREFIX}${activeUserId}`));
       } catch {
         // Use the incoming appearance if pending state cannot be read locally.
       }
@@ -271,10 +287,10 @@ export const useAppearanceStore = create((set, get) => ({
     const merged = {
       ...confirmedAppearance,
       ...data,
-      theme: rawTheme,
+      theme: hasPendingTheme ? confirmedAppearance.theme : rawTheme,
     };
     confirmedAppearance = merged;
-    set({ appearance: merged });
+    set({ appearance: merged, appearanceVersion: hasVersion ? incomingVersion : get().appearanceVersion });
     applyTheme(merged.theme);
     if (activeUserId) {
       try {
@@ -303,6 +319,7 @@ export const useAppearanceStore = create((set, get) => ({
       }
       Object.keys(revisions).forEach((key) => revisions[key]++);
       Object.keys(saveQueues).forEach((key) => delete saveQueues[key]);
+      set({ appearanceVersion: 0 });
     }
 
     const rawTheme = user.theme ?? user.appearanceTheme;

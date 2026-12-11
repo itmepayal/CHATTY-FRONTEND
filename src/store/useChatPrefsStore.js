@@ -26,30 +26,71 @@ export const DEFAULT_PREFS = {
 };
 
 let pendingSaves = 0;
+let fetchSequence = 0;
+let mutationSequence = 0;
+const keyRevision = Object.fromEntries(CHAT_PREF_KEYS.map((key) => [key, 0]));
+
+const normalizeSnapshot = (raw) => {
+  const value = raw && typeof raw === "object" ? raw : {};
+  return {
+    prefs: {
+      enterToSend: value.enterToSend !== undefined ? Boolean(value.enterToSend) : DEFAULT_PREFS.enterToSend,
+      largeEmoji: value.largeEmoji !== undefined ? Boolean(value.largeEmoji) : DEFAULT_PREFS.largeEmoji,
+      autoScroll: value.autoScroll !== undefined ? Boolean(value.autoScroll) : DEFAULT_PREFS.autoScroll,
+    },
+    version: Number.isFinite(Number(value.version)) ? Math.max(0, Number(value.version)) : 0,
+    updatedAt: typeof value.updatedAt === "string" ? value.updatedAt : null,
+  };
+};
 
 export const useChatPrefsStore = create((set, get) => ({
   prefs: DEFAULT_PREFS,
+  version: 0,
+  updatedAt: null,
+  activeUserId: null,
   isLoading: false,
   isSaving: false,
 
   /** Fetch from server. Called once when Settings page mounts. */
   fetchChatPrefs: async () => {
+    const sequence = ++fetchSequence;
     set({ isLoading: true });
     try {
       const res = await axiosInstance.get("/users/chat-prefs");
-      const data = res?.data?.data ?? {};
-      set((state) => ({
-        prefs: {
-          enterToSend: data.enterToSend !== undefined ? Boolean(data.enterToSend) : state.prefs.enterToSend,
-          largeEmoji: data.largeEmoji !== undefined ? Boolean(data.largeEmoji) : state.prefs.largeEmoji,
-          autoScroll: data.autoScroll !== undefined ? Boolean(data.autoScroll) : state.prefs.autoScroll,
-        },
-      }));
+      if (sequence === fetchSequence) get().applySnapshot(res?.data?.data ?? {});
     } catch (err) {
       console.error("[chatPrefs] fetch failed:", err?.message);
     } finally {
-      set({ isLoading: false });
+      if (sequence === fetchSequence) set({ isLoading: false });
     }
+  },
+
+  applySnapshot: (raw, options = {}) => {
+    const snapshot = normalizeSnapshot(raw);
+    const state = get();
+    if (snapshot.version < state.version) return false;
+    const prefs = { ...snapshot.prefs };
+    if (options.revisionsAtStart) {
+      for (const key of CHAT_PREF_KEYS) {
+        if (keyRevision[key] > options.revisionsAtStart[key]) prefs[key] = state.prefs[key];
+      }
+    }
+    set({ prefs, version: snapshot.version, updatedAt: snapshot.updatedAt });
+    return true;
+  },
+
+  applyRemoteUpdate: (payload) => {
+    const eventUserId = payload?.userId ? String(payload.userId) : "";
+    const authUser = get().activeUserId;
+    if (!eventUserId || (authUser && authUser !== eventUserId)) return false;
+    fetchSequence += 1;
+    set({ isLoading: false });
+    get().applySnapshot({
+      ...(payload?.preferences ?? {}),
+      version: payload?.version,
+      updatedAt: payload?.updatedAt,
+    });
+    return true;
   },
 
   /**
@@ -60,7 +101,13 @@ export const useChatPrefsStore = create((set, get) => ({
     if (!CHAT_PREF_KEYS.includes(key)) return;
     if (typeof value !== "boolean") return;
 
-    const prevValue = get().prefs[key];
+    const before = get();
+    const prevValue = before.prefs[key];
+    const startVersion = before.version;
+    const requestUserId = before.activeUserId;
+    const revisionsAtStart = { ...keyRevision };
+    const revision = ++mutationSequence;
+    keyRevision[key] = revision;
 
     // Optimistic update
     set((state) => ({ prefs: { ...state.prefs, [key]: value } }));
@@ -70,23 +117,14 @@ export const useChatPrefsStore = create((set, get) => ({
     try {
       const res = await axiosInstance.patch("/users/chat-prefs", { [key]: value });
       const saved = res?.data?.data ?? {};
-      if (saved[key] !== undefined) {
-        set((state) => ({
-          prefs: {
-            ...state.prefs,
-            [key]: Boolean(saved[key]),
-          },
-        }));
-      }
+      if (get().activeUserId === requestUserId) get().applySnapshot(saved, { revisionsAtStart });
     } catch (err) {
-      // Revert only the failed key
-      set((state) => ({
-        prefs: {
-          ...state.prefs,
-          [key]: prevValue,
-        },
-      }));
-      toast.error(err?.response?.data?.message || "Failed to save chat preference.");
+      if (get().activeUserId === requestUserId && keyRevision[key] === revision && get().version <= startVersion) {
+        set((state) => ({ prefs: { ...state.prefs, [key]: prevValue } }));
+      }
+      if (get().activeUserId === requestUserId) {
+        toast.error(err?.response?.data?.message || "Failed to save chat preference.");
+      }
     } finally {
       pendingSaves = Math.max(0, pendingSaves - 1);
       set({ isSaving: pendingSaves > 0 });
@@ -105,7 +143,17 @@ export const useChatPrefsStore = create((set, get) => ({
     }
     if (!Object.keys(validUpdates).length) return;
 
-    const prevPrefs = { ...get().prefs };
+    const before = get();
+    const prevPrefs = { ...before.prefs };
+    const startVersion = before.version;
+    const requestUserId = before.activeUserId;
+    const revisionsAtStart = { ...keyRevision };
+    const requestRevisions = {};
+    for (const key of Object.keys(validUpdates)) {
+      const revision = ++mutationSequence;
+      keyRevision[key] = revision;
+      requestRevisions[key] = revision;
+    }
     set((state) => ({ prefs: { ...state.prefs, ...validUpdates } }));
 
     pendingSaves += 1;
@@ -113,15 +161,20 @@ export const useChatPrefsStore = create((set, get) => ({
     try {
       const res = await axiosInstance.patch("/users/chat-prefs", validUpdates);
       const saved = res?.data?.data ?? {};
-      set((state) => ({
-        prefs: {
-          ...state.prefs,
-          ...saved,
-        },
-      }));
+      if (get().activeUserId === requestUserId) get().applySnapshot(saved, { revisionsAtStart });
     } catch (err) {
-      set({ prefs: prevPrefs });
-      toast.error(err?.response?.data?.message || "Failed to save chat preferences.");
+      if (get().activeUserId === requestUserId && get().version <= startVersion) {
+        set((state) => {
+          const prefs = { ...state.prefs };
+          for (const key of Object.keys(requestRevisions)) {
+            if (keyRevision[key] === requestRevisions[key]) prefs[key] = prevPrefs[key];
+          }
+          return { prefs };
+        });
+      }
+      if (get().activeUserId === requestUserId) {
+        toast.error(err?.response?.data?.message || "Failed to save chat preferences.");
+      }
     } finally {
       pendingSaves = Math.max(0, pendingSaves - 1);
       set({ isSaving: pendingSaves > 0 });
@@ -134,18 +187,27 @@ export const useChatPrefsStore = create((set, get) => ({
    */
   initFromUser: (user) => {
     if (!user) return;
+    const userId = String(user._id ?? user.id ?? "");
+    if (get().activeUserId && userId && get().activeUserId !== userId) {
+      fetchSequence += 1;
+      pendingSaves = 0;
+      for (const key of CHAT_PREF_KEYS) keyRevision[key] = 0;
+    }
+    const snapshot = normalizeSnapshot(user);
+    if (snapshot.version < get().version && get().activeUserId === userId) return;
     set({
-      prefs: {
-        enterToSend: user.enterToSend !== false,
-        largeEmoji: user.largeEmoji !== false,
-        autoScroll: user.autoScroll !== false,
-      },
+      prefs: snapshot.prefs,
+      version: snapshot.version,
+      updatedAt: snapshot.updatedAt,
+      activeUserId: userId || get().activeUserId,
     });
   },
 
   /** Clean reset (used on logout) */
   reset: () => {
+    fetchSequence += 1;
     pendingSaves = 0;
-    set({ prefs: DEFAULT_PREFS, isLoading: false, isSaving: false });
+    for (const key of CHAT_PREF_KEYS) keyRevision[key] = 0;
+    set({ prefs: DEFAULT_PREFS, version: 0, updatedAt: null, activeUserId: null, isLoading: false, isSaving: false });
   },
 }));
