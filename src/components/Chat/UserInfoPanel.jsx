@@ -49,6 +49,8 @@ const UserInfoPanel = ({ open, onToggle }) => {
   const [showBlockModal, setShowBlockModal] = useState(false);
   const [viewAvatar, setViewAvatar] = useState(false);
   const [imgError, setImgError] = useState(false);
+  const [profileLoading, setProfileLoading] = useState(false);
+  const [profileError, setProfileError] = useState(false);
 
   useEffect(() => {
     fetchCurrentUser();
@@ -70,17 +72,36 @@ const UserInfoPanel = ({ open, onToggle }) => {
   // Sync profile details whenever selectedUser changes or when privacy/profile updates
   useEffect(() => {
     if (!selectedId) return;
+    let active = true;
+    const syncProfile = async () => {
+      const current = useChatStore.getState().selectedUser;
+      const missingStatusFlags = current?.isCustomStatusRestricted === undefined;
+      if (missingStatusFlags) {
+        setProfileLoading(true);
+      }
+      setProfileError(false);
+      const user = await useChatStore.getState().fetchUserProfile(selectedId);
+      if (!active) return;
+      setProfileLoading(false);
+      if (!user && useChatStore.getState().selectedUser?.isCustomStatusRestricted === undefined) {
+        setProfileError(true);
+      }
+    };
+
     setImgError(false);
-    useChatStore.getState().fetchUserProfile(selectedId);
+    void syncProfile();
 
     const handler = (e) => {
       if (String(e.detail?.userId) === String(selectedId)) {
         setImgError(false);
-        useChatStore.getState().fetchUserProfile(selectedId);
+        void syncProfile();
       }
     };
     window.addEventListener("chatty:profile-updated", handler);
-    return () => window.removeEventListener("chatty:profile-updated", handler);
+    return () => {
+      active = false;
+      window.removeEventListener("chatty:profile-updated", handler);
+    };
   }, [selectedId]);
 
   useEffect(() => {
@@ -155,7 +176,9 @@ const UserInfoPanel = ({ open, onToggle }) => {
   const isOnlineActive = isUserOnline && !isBlocked;
   const presenceStatusText = isBlocked ? "Blocked" : lastSeenText;
 
-  const isAboutRestricted = Boolean(targetUser.isAboutRestricted);
+  const isAboutRestricted = isBlocked || Boolean(targetUser.isAboutRestricted);
+  const isCustomStatusRestricted =
+    isBlocked || Boolean(targetUser.isCustomStatusRestricted);
   const isPhotoRestricted = Boolean(targetUser.isPhotoRestricted);
 
   const rawAvatarUrl = getAvatar(targetUser.avatar);
@@ -320,6 +343,9 @@ const UserInfoPanel = ({ open, onToggle }) => {
           <UserInfoOverviewSection
             targetUser={targetUser}
             isAboutRestricted={isAboutRestricted}
+            isCustomStatusRestricted={isCustomStatusRestricted}
+            isProfileLoading={profileLoading}
+            profileError={profileError}
             birthday={birthday}
             birthdayHintText={birthdayHint(bdayDays)}
             age={age}

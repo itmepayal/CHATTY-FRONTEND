@@ -1915,6 +1915,7 @@ export const useChatStore = create((set, get) => {
         isLastSeenRestricted: true,
         isOnlineRestricted: true,
         isAboutRestricted: true,
+        isCustomStatusRestricted: true,
         canAddToGroup: false,
         ...(isBlockedByMe ? { isBlocked: true } : {}),
       });

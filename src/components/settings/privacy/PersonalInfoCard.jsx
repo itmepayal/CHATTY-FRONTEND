@@ -168,7 +168,7 @@ export default function PersonalInfoCard({
           {/* About Bio */}
           <SettingsRow
             title="About bio"
-            desc="Control who can read your profile bio and custom status message"
+            desc="Control who can read your profile bio"
             stack
           >
             <SettingsSegmented
@@ -212,7 +212,7 @@ export default function PersonalInfoCard({
           {/* Status Updates */}
           <SettingsRow
             title="Status privacy"
-            desc="Choose who can see your status updates and stories"
+            desc="Choose who can see your status updates, stories, and custom status"
             stack
           >
             <SettingsSegmented

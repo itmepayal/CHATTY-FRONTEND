@@ -74,7 +74,30 @@ test("Web Privacy & Cross-Device Sync source & logic verification", async (t) =>
   await t.test("4. PersonalInfoCard exposes status exceptions/included editor, StoryCreatorModal initializes from statusVisibility, ChatUnlockModal avoids double toast", () => {
     assert.match(personalInfoSrc, /statusIncluded/);
     assert.match(personalInfoSrc, /statusExceptions/);
+    assert.equal(personalInfoSrc.includes("customStatusVisibility"), false);
     assert.match(storyCreatorSrc, /usePrivacyStore\.getState\(\)\.privacy/);
     assert.equal(chatUnlockModalSrc.includes('toast.error("Incorrect PIN")'), false);
+  });
+
+  await t.test("5. Contact Info uses isCustomStatusRestricted independently of isAboutRestricted and handles empty/loading/error states", () => {
+    const overviewSrc = fs.readFileSync(
+      path.join(CLIENT_DIR, "src/components/Chat/userInfo/UserInfoOverviewSection.jsx"),
+      "utf8",
+    );
+    const panelSrc = fs.readFileSync(
+      path.join(CLIENT_DIR, "src/components/Chat/UserInfoPanel.jsx"),
+      "utf8",
+    );
+    const chatStoreSrc = fs.readFileSync(
+      path.join(CLIENT_DIR, "src/store/useChatStore.js"),
+      "utf8",
+    );
+
+    assert.match(panelSrc, /isCustomStatusRestricted/);
+    assert.match(overviewSrc, /isCustomStatusRestricted/);
+    assert.match(overviewSrc, /No custom status available\./);
+    assert.match(overviewSrc, /Status information is unavailable\./);
+    assert.equal(/\{isAboutRestricted\s*\?[\s\S]{0,200}Status information is unavailable/.test(overviewSrc), false);
+    assert.match(chatStoreSrc, /isCustomStatusRestricted:\s*true/);
   });
 });

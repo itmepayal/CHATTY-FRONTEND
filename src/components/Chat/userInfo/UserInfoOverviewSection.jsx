@@ -20,6 +20,9 @@ import { Section, InfoRow } from "./UserInfoUI.jsx";
 export const UserInfoOverviewSection = ({
   targetUser,
   isAboutRestricted,
+  isCustomStatusRestricted,
+  isProfileLoading = false,
+  profileError = false,
   birthday,
   birthdayHintText,
   age,
@@ -66,12 +69,22 @@ export const UserInfoOverviewSection = ({
               <Sparkles className="size-3.5" />
               <span>Custom Status</span>
             </div>
-            {isAboutRestricted ? (
+            {(isCustomStatusRestricted ?? targetUser.isCustomStatusRestricted) ? (
               <div className="flex items-center gap-2 text-xs text-base-content/50 italic py-0.5">
                 <Lock className="size-3.5 shrink-0 text-base-content/40" />
                 <span>Status information is unavailable.</span>
               </div>
-            ) : targetUser.customStatus ? (
+            ) : isProfileLoading &&
+              targetUser.isCustomStatusRestricted === undefined ? (
+              <p className="text-xs text-base-content/50 italic py-0.5">
+                Loading status…
+              </p>
+            ) : profileError &&
+              targetUser.isCustomStatusRestricted === undefined ? (
+              <p className="text-xs text-error/80 italic py-0.5">
+                Could not load status.
+              </p>
+            ) : targetUser.customStatus?.trim() ? (
               <div className="flex items-center gap-2 rounded-lg bg-primary/10 px-2.5 py-1.5 text-xs font-medium text-primary">
                 <Sparkles className="size-3.5 shrink-0" />
                 <span className="[overflow-wrap:anywhere]">
@@ -79,10 +92,9 @@ export const UserInfoOverviewSection = ({
                 </span>
               </div>
             ) : (
-              <div className="flex items-center gap-2 text-xs text-base-content/60 py-0.5">
-                <span className="size-2 rounded-full bg-success" />
-                <span>Available</span>
-              </div>
+              <p className="text-xs text-base-content/45 italic py-0.5">
+                No custom status available.
+              </p>
             )}
           </div>
         </div>
