@@ -917,6 +917,9 @@ const getGroupKey = async (groupId, version) => {
 export const getGroupLatestVersion = (groupId) =>
   groupLatest.get(String(groupId)) || 0;
 
+export const hasGroupEncryptionKey = (groupId, version) =>
+  groupKeyCache.has(gk(groupId, version));
+
 export const exportGroupKeyRaw = async (groupId, version) => {
   const k = await getGroupKey(groupId, version);
   return k ? new Uint8Array(await subtle.exportKey("raw", k)) : null;

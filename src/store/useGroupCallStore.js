@@ -546,8 +546,8 @@ export const useGroupCallStore = create((set, get) => ({
         fullName: p.fullName,
         avatar: p.avatar,
         stream: null,
-        audio: true,
-        video: res.type === "video",
+        audio: typeof p.audio === "boolean" ? p.audio : true,
+        video: typeof p.video === "boolean" ? p.video : res.type === "video",
         conn: "new",
       };
     });
@@ -882,14 +882,15 @@ export const useGroupCallStore = create((set, get) => ({
     }));
   },
 
-  onPeerJoined: ({ callId, userId, fullName, avatar }) => {
+  onPeerJoined: ({ callId, userId, fullName, avatar, audio, video }) => {
     if (get().callId !== callId) return;
     patchPeer(String(userId), {
       userId: String(userId),
       fullName,
       avatar,
       conn: "new",
-      video: get().type === "video",
+      audio: typeof audio === "boolean" ? audio : true,
+      video: typeof video === "boolean" ? video : get().type === "video",
     });
   },
 

@@ -16,6 +16,7 @@ import {
 } from "../../../lib/e2ee.js";
 import { getUserPublicKeyApi } from "../../../lib/e2ee/e2ee.api.js";
 import { e2eeManager } from "../../../lib/e2ee/e2eeManager.js";
+import { computeKeyFingerprint } from "../../../lib/e2ee/e2eeDevice.js";
 
 export const VerifyPinModal = ({
   open,
@@ -222,6 +223,7 @@ export const UserInfoPrivacySection = ({ selectedId }) => {
   const authUser = useAuthStore((s) => s.authUser);
   const myId = authUser?.id || authUser?._id;
   const [safetyData, setSafetyData] = useState(null);
+  const [safetyUnavailable, setSafetyUnavailable] = useState(false);
   const [peerPubKey, setPeerPubKey] = useState(null);
   const [peerTrust, setPeerTrust] = useState({ status: "unconfigured", changed: false, verified: false });
   const [showSafety, setShowSafety] = useState(false);
@@ -230,25 +232,55 @@ export const UserInfoPrivacySection = ({ selectedId }) => {
   useEffect(() => {
     let alive = true;
     const myPub = e2eeManager.me?.publicJwk;
-    if (!selectedId || !myId || !myPub) {
-      setSafetyData(null);
-      return;
-    }
     (async () => {
+      await Promise.resolve();
+      if (!alive) return;
+      setSafetyData(null);
+      setSafetyUnavailable(false);
+      setPeerPubKey(null);
+      setPeerTrust({ status: "unconfigured", changed: false, verified: false });
+      if (!selectedId || !myId || !myPub) {
+        setSafetyUnavailable(true);
+        return;
+      }
       try {
-        const res = await getUserPublicKeyApi(selectedId);
+        const [ownRes, res] = await Promise.all([
+          getUserPublicKeyApi(myId), getUserPublicKeyApi(selectedId),
+        ]);
+        if (String(ownRes?.userId) !== String(myId) || String(res?.userId) !== String(selectedId)) {
+          if (alive) setSafetyUnavailable(true);
+          return;
+        }
+        const ownPub = ownRes?.publicKey;
         const pub = res?.publicKey;
-        if (!alive || !pub) return;
+        if (!alive) return;
+        if (!ownPub?.x || !ownPub?.y || !pub?.x || !pub?.y) {
+          setSafetyUnavailable(true);
+          return;
+        }
+        const [ownFingerprint, localFingerprint] = await Promise.all([
+          computeKeyFingerprint(ownPub), computeKeyFingerprint(myPub),
+        ]);
+        if (!ownFingerprint || !localFingerprint) {
+          setSafetyUnavailable(true);
+          return;
+        }
+        if (ownFingerprint !== localFingerprint) {
+          if (alive) setPeerTrust({ status: "key_changed", changed: true, verified: false });
+          if (alive) setSafetyUnavailable(true);
+          return;
+        }
         setPeerPubKey(pub);
         const [trust, safety] = await Promise.all([
           verifyPeerIdentityKey(myId, selectedId, pub),
-          computeSafetyNumber(myId, myPub, selectedId, pub),
+          computeSafetyNumber(myId, ownPub, selectedId, pub),
         ]);
         if (!alive) return;
         setPeerTrust(trust);
         setSafetyData(safety);
+        setSafetyUnavailable(!safety);
       } catch {
-        // peer may not have configured E2EE
+        if (alive) setSafetyUnavailable(true);
       }
     })();
     return () => {
@@ -281,7 +313,7 @@ export const UserInfoPrivacySection = ({ selectedId }) => {
           disabled={isSaving}
         />
 
-        {safetyData && (
+        {(safetyData || peerTrust.changed || safetyUnavailable) && (
           <div className="mt-3 rounded-xl border border-base-300/80 bg-base-200/40 p-3">
             <div className="flex items-center justify-between gap-2">
               <div className="flex items-center gap-2 min-w-0">
@@ -299,7 +331,9 @@ export const UserInfoPrivacySection = ({ selectedId }) => {
                     Safety Number Verification
                   </p>
                   <p className="text-[11px] text-base-content/65 truncate">
-                    {peerTrust.changed
+                    {safetyUnavailable && !peerTrust.changed
+                      ? "Safety Number unavailable — identity key missing or invalid"
+                      : peerTrust.changed
                       ? "Security key changed — re-verify contact"
                       : peerTrust.verified
                         ? "Verified end-to-end encryption identity"
@@ -318,18 +352,23 @@ export const UserInfoPrivacySection = ({ selectedId }) => {
 
             {peerTrust.changed && (
               <div className="mt-2 flex items-center justify-between gap-2 rounded-lg bg-warning/15 px-2.5 py-1.5 text-[11px] text-warning">
-                <span>Contact registered a new encryption key.</span>
-                <button
+                <span>Identity key changed or does not match the active account key. Verification is unavailable until keys are reconciled and compared again.</span>
+                {peerPubKey && <button
                   type="button"
                   onClick={handleAcceptKeyChange}
                   className="font-semibold underline cursor-pointer shrink-0"
                 >
                   Accept Key
-                </button>
+                </button>}
               </div>
             )}
+            {safetyUnavailable && !peerTrust.changed && (
+              <p className="mt-2 rounded-lg bg-warning/15 px-2.5 py-1.5 text-[11px] text-warning">
+                Safety Number verification is unavailable because a valid account identity key could not be confirmed. No verification code is shown.
+              </p>
+            )}
 
-            {showSafety && (
+            {showSafety && safetyData && (
               <div className="mt-2.5 space-y-2 border-t border-base-300/60 pt-2.5">
                 <div className="grid grid-cols-3 gap-1.5 rounded-lg bg-base-100 p-2 font-mono text-[11px] tracking-wider text-base-content/90">
                   {safetyData.blocks.map((blk, i) => (

@@ -112,6 +112,20 @@ const App = () => {
       const onSwMessage = (event) => {
         if (event.data?.type === "CHATTY_NOTIFICATION_CLICK") {
           const data = event.data.data || {};
+          if (data.callId) {
+            window.dispatchEvent(
+              new CustomEvent("chatty:push-call-action", {
+                detail: {
+                  callId: String(data.callId),
+                  action: event.data.action || "open",
+                  callerId: data.callerId || null,
+                  callerName: data.callerName || "Incoming call",
+                  callerAvatar: data.callerAvatar || "",
+                  callType: data.callType || (data.isVideo ? "video" : "audio"),
+                },
+              }),
+            );
+          }
           void navigateForNotification(
             {
               id: data.notificationId,
@@ -159,7 +173,19 @@ const App = () => {
     const storyId = params.get("storyId");
     const tab = params.get("tab");
     const callId = params.get("callId");
+    const callAction = params.get("callAction");
     if (!peerId && !groupId && !storyId && !tab && !callId) return;
+
+    if (callId) {
+      window.dispatchEvent(
+        new CustomEvent("chatty:push-call-action", {
+          detail: {
+            callId,
+            action: callAction || "open",
+          },
+        }),
+      );
+    }
 
     void navigateForNotification({
       category: peerId

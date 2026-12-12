@@ -98,6 +98,7 @@ import GroupCallBanner from "./GroupCallBanner.jsx";
 import GroupChatHeader from "./GroupChatHeader.jsx";
 import MessageComposer from "../Chat/Common/MessageComposer.jsx";
 import { useE2EE } from "../../hooks/useE2EE.js";
+import { useMessageSecurityStatus } from "../../hooks/useMessageSecurityStatus.js";
 import {
   ScheduleModal,
   ScheduledModal,
@@ -1908,6 +1909,13 @@ const GroupChatContainer = ({ onToggleInfo, onManage, isInfoOpen = false }) => {
 
   const myId = String(authUser?.id ?? authUser?._id);
   const group = selectedGroup;
+  const messageSecurityStatus = useMessageSecurityStatus({
+    kind: "group",
+    conversationId: group?.id || group?._id,
+    e2eeStatus: e2ee.status,
+    groupEnabled: group ? Boolean(group.e2ee) : null,
+    keyRotationPending: Boolean(group?.keyRotationPending),
+  });
 
   // ---- @Mention state ----
   const [mentionState, setMentionState] = useState({
@@ -3451,7 +3459,7 @@ const GroupChatContainer = ({ onToggleInfo, onManage, isInfoOpen = false }) => {
             )}
 
             {!isGroupMessagesLoading && (
-              <E2EENotice onOpen={() => setE2eeInfoOpen(true)} isGroup={true} />
+              <E2EENotice onOpen={() => setE2eeInfoOpen(true)} isGroup={true} status={messageSecurityStatus} />
             )}
 
             {!isGroupMessagesLoading && timeline.length === 0 && (

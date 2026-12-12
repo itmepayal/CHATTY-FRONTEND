@@ -85,6 +85,7 @@ import useVideoRecorder, {
 } from "../../hooks/useVideoRecorder";
 import { whenE2EEReady } from "../../lib/e2ee.js";
 import { useE2EE } from "../../hooks/useE2EE.js";
+import { useMessageSecurityStatus } from "../../hooks/useMessageSecurityStatus.js";
 import { displayText } from "../../lib/e2eeMessages.js";
 import ChatHeader from "./Common/ChatHeader";
 import MessageSkeleton from "../Skeleton/MessageSkeleton";
@@ -2241,6 +2242,12 @@ const ChatContainer = ({ onToggleInfo, isInfoOpen = false }) => {
     closePoll,
     markViewOnceOpened,
   } = useChatStore();
+  const chatE2ee = useE2EE();
+  const messageSecurityStatus = useMessageSecurityStatus({
+    kind: "direct",
+    conversationId: selectedUser?.id,
+    e2eeStatus: chatE2ee.status,
+  });
   const { authUser, socket } = useAuthStore();
   const {
     contacts,
@@ -3222,7 +3229,7 @@ const ChatContainer = ({ onToggleInfo, isInfoOpen = false }) => {
             className="flex-1 min-h-0 overflow-y-auto overscroll-contain bg-base-200/40 px-3 py-3.5 sm:px-5 md:px-6 lg:px-8 sm:py-5 [scrollbar-gutter:stable]"
           >
             {/* ---- WhatsApp-style E2EE notice (top of the chat) ---- */}
-            <E2EENotice onOpen={() => setE2eeInfoOpen(true)} isGroup={false} />
+            <E2EENotice onOpen={() => setE2eeInfoOpen(true)} isGroup={false} status={messageSecurityStatus} />
 
             {timeline.length === 0 && (
               !isContact ? (

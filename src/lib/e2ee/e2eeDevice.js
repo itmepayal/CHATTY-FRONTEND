@@ -8,7 +8,6 @@ import {
   getTrustedPeerIdentity,
   saveTrustedPeerIdentity,
 } from "./e2eeKeyStore.js";
-import { publicKeysMatch } from "./e2eeBackup.crypto.js";
 
 const DEVICE_ID_KEY = "chatty_e2ee_device_id";
 const DEVICE_CACHE_TTL_MS = 20_000;
@@ -273,12 +272,9 @@ export const fetchActiveDevicesForUsers = async (userIds) => {
 };
 
 export const computeKeyFingerprint = async (publicJwk) => {
-  if (!publicJwk || !publicJwk.x || !publicJwk.y) return "";
   try {
-    const rawData = new TextEncoder().encode(
-      `P-256:${publicJwk.x}:${publicJwk.y}`,
-    );
-    const hashBuffer = await crypto.subtle.digest("SHA-256", rawData);
+    const point = await canonicalP256Point(publicJwk);
+    const hashBuffer = await crypto.subtle.digest("SHA-256", point);
     const hashArray = Array.from(new Uint8Array(hashBuffer));
     const hex = hashArray
       .map((b) => b.toString(16).padStart(2, "0"))
@@ -290,14 +286,37 @@ export const computeKeyFingerprint = async (publicJwk) => {
         .match(/.{1,4}/g)
         ?.join(" ") || hex.slice(0, 32)
     );
-  } catch (err) {
-    console.warn(
-      "[E2EE Device] Failed to compute key fingerprint:",
-      err?.message,
-    );
+  } catch {
     return "";
   }
 };
+
+const canonicalP256Point = async (jwk) => {
+  if (!jwk?.x || !jwk?.y || (jwk.kty && jwk.kty !== "EC") || (jwk.crv && jwk.crv !== "P-256")) {
+    throw new Error("Invalid P-256 public key");
+  }
+  const decode = (value) => {
+    const clean = String(value).replace(/-/g, "+").replace(/_/g, "/");
+    if (!/^[A-Za-z0-9+/]*={0,2}$/.test(clean) || clean.length % 4 === 1) throw new Error("Invalid coordinate");
+    const binary = atob(clean.padEnd(Math.ceil(clean.length / 4) * 4, "="));
+    if (!binary.length || binary.length > 32) throw new Error("Invalid coordinate length");
+    const bytes = new Uint8Array(32);
+    for (let i = 0; i < binary.length; i++) bytes[32 - binary.length + i] = binary.charCodeAt(i);
+    return bytes;
+  };
+  const x = decode(jwk.x), y = decode(jwk.y);
+  const point = new Uint8Array(65);
+  point[0] = 4; point.set(x, 1); point.set(y, 33);
+  const toB64Url = (bytes) => btoa(String.fromCharCode(...bytes)).replace(/\+/g, "-").replace(/\//g, "_").replace(/=+$/g, "");
+  await crypto.subtle.importKey("jwk", { kty: "EC", crv: "P-256", x: toB64Url(x), y: toB64Url(y), ext: true }, { name: "ECDH", namedCurve: "P-256" }, false, []);
+  return point;
+};
+
+const compareBytes = (a, b) => {
+  for (let i = 0; i < Math.min(a.length, b.length); i++) if (a[i] !== b[i]) return a[i] - b[i];
+  return a.length - b.length;
+};
+const bytesToHex = (bytes) => Array.from(bytes, (b) => b.toString(16).padStart(2, "0")).join("");
 
 export const computeSafetyNumber = async (
   myUserId,
@@ -316,27 +335,25 @@ export const computeSafetyNumber = async (
     return null;
   }
 
-  const pair = [
-    { userId: String(myUserId), publicJwk: myPublicJwk },
-    { userId: String(peerUserId), publicJwk: peerPublicJwk },
-  ].sort((a, b) => (a.userId < b.userId ? -1 : a.userId > b.userId ? 1 : 0));
-
-  const enc = new TextEncoder();
-  const raw = enc.encode(
-    `chatty-safety-v2|${pair[0].userId}|${pair[0].publicJwk.x}|${pair[0].publicJwk.y}|${pair[1].userId}|${pair[1].publicJwk.x}|${pair[1].publicJwk.y}`,
-  );
-
-  let h = new Uint8Array(await crypto.subtle.digest("SHA-256", raw));
-  for (let i = 1; i < 64; i++) {
-    const combined = new Uint8Array(h.length + raw.length);
-    combined.set(h, 0);
-    combined.set(raw, h.length);
-    h = new Uint8Array(await crypto.subtle.digest("SHA-256", combined));
-  }
-  const h2 = new Uint8Array(await crypto.subtle.digest("SHA-256", h));
+  try {
+  const keys = (await Promise.all([canonicalP256Point(myPublicJwk), canonicalP256Point(peerPublicJwk)])).sort(compareBytes);
+  const prefix = new TextEncoder().encode("chatty-safety-v3\0");
+  const raw = new Uint8Array(prefix.length + 4 + keys[0].length + 4 + keys[1].length);
+  raw.set(prefix, 0);
+  const view = new DataView(raw.buffer);
+  let offset = prefix.length;
+  view.setUint32(offset, keys[0].length, false); offset += 4; raw.set(keys[0], offset); offset += keys[0].length;
+  view.setUint32(offset, keys[1].length, false); offset += 4; raw.set(keys[1], offset);
+  const fingerprint = new Uint8Array(await crypto.subtle.digest("SHA-256", raw));
+  const expand = async (counter) => {
+    const input = new Uint8Array(fingerprint.length + 1);
+    input.set(fingerprint);
+    input[input.length - 1] = counter;
+    return new Uint8Array(await crypto.subtle.digest("SHA-256", input));
+  };
   const buf = new Uint8Array(64);
-  buf.set(h, 0);
-  buf.set(h2, 32);
+  buf.set(await expand(0), 0);
+  buf.set(await expand(1), 32);
 
   const dv = new DataView(buf.buffer, buf.byteOffset, buf.byteLength);
   const blocks = [];
@@ -344,15 +361,12 @@ export const computeSafetyNumber = async (
     const n = dv.getUint32(i * 4, false) % 100000;
     blocks.push(String(n).padStart(5, "0"));
   }
-
-  const fp0 = (await computeKeyFingerprint(pair[0].publicJwk)).replace(/\s+/g, "");
-  const fp1 = (await computeKeyFingerprint(pair[1].publicJwk)).replace(/\s+/g, "");
-
   return {
     safetyNumber: blocks.join(" "),
     blocks,
-    qrPayload: `chatty-safety-v2:${pair[0].userId}:${fp0}:${pair[1].userId}:${fp1}`,
+    qrPayload: `chatty-safety-v3:${bytesToHex(keys[0])}:${bytesToHex(keys[1])}`,
   };
+  } catch { return null; }
 };
 
 export const verifyPeerIdentityKey = async (
@@ -371,7 +385,10 @@ export const verifyPeerIdentityKey = async (
     });
     return { status: "pinned", changed: false, verified: false };
   }
-  if (publicKeysMatch(existing.publicJwk, currentPublicJwk)) {
+  const [existingFingerprint, currentFingerprint] = await Promise.all([
+    computeKeyFingerprint(existing.publicJwk), computeKeyFingerprint(currentPublicJwk),
+  ]);
+  if (existingFingerprint && existingFingerprint === currentFingerprint) {
     return {
       status: existing.verified ? "verified" : "pinned",
       changed: false,

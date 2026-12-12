@@ -36,21 +36,29 @@ const DEFAULT_ICE_SERVERS = [
 ];
 
 const normalizeSdp = (desc) => {
-  if (!desc || typeof desc.sdp !== "string") return desc;
-
-  const sdp =
-    desc.sdp
-      .replace(/\\r\\n/g, "\n")
-      .replace(/\r\n/g, "\n")
-      .replace(/\r/g, "\n")
-      .split("\n")
-      .filter((line) => line.trim() !== "")
-      .join("\r\n") + "\r\n";
-
-  return { type: desc.type, sdp };
+  if (
+    !desc ||
+    (desc.type !== "offer" && desc.type !== "answer") ||
+    typeof desc.sdp !== "string" ||
+    !desc.sdp.trim()
+  ) {
+    throw new Error("Received an invalid WebRTC session description.");
+  }
+  // SDP is an opaque protocol payload. Preserve it byte-for-byte across signaling.
+  return { type: desc.type, sdp: desc.sdp };
 };
 
-const plainDesc = (desc) => ({ type: desc.type, sdp: desc.sdp });
+const plainDesc = (desc) => {
+  if (
+    !desc ||
+    (desc.type !== "offer" && desc.type !== "answer") ||
+    typeof desc.sdp !== "string" ||
+    !desc.sdp.trim()
+  ) {
+    throw new Error("WebRTC did not produce a valid session description.");
+  }
+  return { type: desc.type, sdp: desc.sdp };
+};
 
 const CallContext = createContext(null);
 export const useCall = () => useContext(CallContext);
@@ -175,6 +183,13 @@ export function CallProvider({ socket, children }) {
   const isAcquiringVideoRef = useRef(false);
   const iceServersRef = useRef(DEFAULT_ICE_SERVERS);
   const iceRestartTimerRef = useRef(null);
+  const iceFailGraceTimerRef = useRef(null);
+  const connectTimeoutRef = useRef(null);
+  const iceRestartAttemptedRef = useRef(false);
+  const pendingPushCallRef = useRef(null);
+  const acceptCallRef = useRef(null);
+  const earlyAcceptedCallIdRef = useRef(null);
+  const acceptedHandlerRef = useRef(null);
   const telemetryTickRef = useRef(0);
   const [remoteTracksVersion, setRemoteTracksVersion] = useState(0);
 
@@ -316,6 +331,7 @@ export function CallProvider({ socket, children }) {
   }, []);
 
   const cleanup = useCallback((error = "") => {
+    earlyAcceptedCallIdRef.current = null;
     // 1. Dispose screen share manager and stop screen tracks before closing peer connection
     screenShareManagerRef.current?.dispose();
     screenStreamRef.current?.getTracks().forEach((t) => {
@@ -349,6 +365,15 @@ export function CallProvider({ socket, children }) {
       clearTimeout(iceRestartTimerRef.current);
       iceRestartTimerRef.current = null;
     }
+    if (iceFailGraceTimerRef.current) {
+      clearTimeout(iceFailGraceTimerRef.current);
+      iceFailGraceTimerRef.current = null;
+    }
+    if (connectTimeoutRef.current) {
+      clearTimeout(connectTimeoutRef.current);
+      connectTimeoutRef.current = null;
+    }
+    iceRestartAttemptedRef.current = false;
     telemetryTickRef.current = 0;
     liveCaptionServiceRef.current?.stop();
     networkMonitorRef.current?.stop();
@@ -577,6 +602,15 @@ export function CallProvider({ socket, children }) {
 
     pc.onconnectionstatechange = () => {
       if (pc.connectionState === "connected") {
+        if (connectTimeoutRef.current) {
+          clearTimeout(connectTimeoutRef.current);
+          connectTimeoutRef.current = null;
+        }
+        if (iceFailGraceTimerRef.current) {
+          clearTimeout(iceFailGraceTimerRef.current);
+          iceFailGraceTimerRef.current = null;
+        }
+        iceRestartAttemptedRef.current = false;
         setCall({ status: "connected" });
         setNetworkQuality("good");
 
@@ -619,6 +653,42 @@ export function CallProvider({ socket, children }) {
         networkMonitorRef.current.start();
       }
       if (pc.connectionState === "failed") {
+        if (
+          stateRef.current.direction === "outgoing" &&
+          !iceRestartAttemptedRef.current
+        ) {
+          iceRestartAttemptedRef.current = true;
+          setCall({ status: "reconnecting" });
+          setNetworkQuality("reconnecting");
+          remoteSet.current = false;
+          socket?.emit("call:reconnect", { callId: stateRef.current.callId });
+          pc.createOffer({ iceRestart: true })
+            .then((offer) => pc.setLocalDescription(offer))
+            .then(() => {
+              socket?.emit("call:offer", {
+                callId: stateRef.current.callId,
+                offer: plainDesc(pc.localDescription),
+              });
+            })
+            .catch(() => {
+              remoteSet.current = true;
+            });
+          if (!iceFailGraceTimerRef.current) {
+            iceFailGraceTimerRef.current = setTimeout(() => {
+              iceFailGraceTimerRef.current = null;
+              if (
+                pcRef.current === pc &&
+                (pc.connectionState === "failed" || pc.iceConnectionState === "failed")
+              ) {
+                networkMonitorRef.current?.stop();
+                const { callId } = stateRef.current;
+                if (callId) socket?.emit("call:end", { callId });
+                cleanup("ICE connection failed");
+              }
+            }, 12_000);
+          }
+          return;
+        }
         networkMonitorRef.current?.stop();
         const { callId } = stateRef.current;
         if (callId) socket?.emit("call:end", { callId });
@@ -685,6 +755,11 @@ export function CallProvider({ socket, children }) {
           clearTimeout(iceRestartTimerRef.current);
           iceRestartTimerRef.current = null;
         }
+        if (iceFailGraceTimerRef.current) {
+          clearTimeout(iceFailGraceTimerRef.current);
+          iceFailGraceTimerRef.current = null;
+        }
+        iceRestartAttemptedRef.current = false;
         networkMonitorRef.current?.markConnected();
         setCall({ status: "connected" });
       }
@@ -692,6 +767,20 @@ export function CallProvider({ socket, children }) {
 
     return pc;
   }, [socket, setCall, cleanup, dynamicIceServers]);
+
+  const armConnectTimeout = useCallback((callId) => {
+    if (connectTimeoutRef.current) clearTimeout(connectTimeoutRef.current);
+    connectTimeoutRef.current = setTimeout(() => {
+      connectTimeoutRef.current = null;
+      if (
+        stateRef.current.callId === callId &&
+        stateRef.current.status !== "connected"
+      ) {
+        socket?.emit("call:end", { callId });
+        cleanup("Couldn't connect this call. Please try again.");
+      }
+    }, 30_000);
+  }, [socket, cleanup]);
 
   const flushIce = useCallback(async () => {
     remoteSet.current = true;
@@ -740,12 +829,17 @@ export function CallProvider({ socket, children }) {
               offline: "User is offline",
               busy: "User is busy on another call",
               "not-allowed": "You can't call this user",
+              rate_limited: "Too many call attempts. Please wait a moment.",
               "calls-disabled": CALLING_DISABLED_MESSAGE,
             }[res?.reason] || "Call failed";
           cleanup(msg);
           return;
         }
         setCall({ callId: res.callId });
+        if (earlyAcceptedCallIdRef.current === res.callId) {
+          earlyAcceptedCallIdRef.current = null;
+          void acceptedHandlerRef.current?.({ callId: res.callId });
+        }
       });
     },
     [socket, getMedia, selectedAudioInput, setCall, cleanup],
@@ -767,10 +861,15 @@ export function CallProvider({ socket, children }) {
       return;
     }
     setCall({ status: "connecting" });
+    armConnectTimeout(callId);
     await refreshIceServers();
     createPeer();
-    socket?.emit("call:accept", { callId });
-  }, [socket, getMedia, selectedAudioInput, refreshIceServers, createPeer, setCall, cleanup]);
+    socket?.emit("call:accept", { callId }, (res) => {
+      if (res && res.ok === false) {
+        cleanup(res?.message || "This call is no longer available");
+      }
+    });
+  }, [socket, getMedia, selectedAudioInput, refreshIceServers, createPeer, setCall, cleanup, armConnectTimeout]);
 
   const rejectCall = useCallback(
     async (reason = "rejected", declineMessage = "") => {
@@ -793,6 +892,10 @@ export function CallProvider({ socket, children }) {
     },
     [socket, cleanup],
   );
+
+  useEffect(() => {
+    acceptCallRef.current = acceptCall;
+  }, [acceptCall]);
 
   const endCall = useCallback(() => {
     const { callId } = stateRef.current;
@@ -1730,9 +1833,18 @@ export function CallProvider({ socket, children }) {
     };
 
     const onAccepted = async ({ callId }) => {
-      if (callId !== stateRef.current.callId) return;
+      if (callId !== stateRef.current.callId) {
+        if (stateRef.current.direction === "outgoing" && !stateRef.current.callId) {
+          earlyAcceptedCallIdRef.current = callId;
+        }
+        return;
+      }
+      // Stop the caller's browser ringback synchronously on the accepted event,
+      // before ICE server lookup or offer creation can delay the state effect.
+      soundService.stopAllCallSounds();
       try {
         setCall({ status: "connecting" });
+        armConnectTimeout(callId);
         await refreshIceServers();
         const pc = createPeer();
         const offer = await pc.createOffer();
@@ -1742,6 +1854,7 @@ export function CallProvider({ socket, children }) {
         failCall(err, "Could not start call");
       }
     };
+    acceptedHandlerRef.current = onAccepted;
 
     const onOffer = async ({ callId, offer }) => {
       if (callId !== stateRef.current.callId || !pcRef.current) return;
@@ -1780,13 +1893,16 @@ export function CallProvider({ socket, children }) {
 
     const onIce = async ({ callId, candidate }) => {
       if (callId !== stateRef.current.callId) return;
+      if (!candidate || typeof candidate.candidate !== "string") return;
       if (!pcRef.current || !remoteSet.current) {
         pendingIce.current.push(candidate);
         return;
       }
       try {
         await pcRef.current.addIceCandidate(candidate);
-      } catch { /* ignore */ }
+      } catch (err) {
+        console.warn("[call] Failed to apply remote ICE candidate", err);
+      }
     };
 
     const onHeld = ({
@@ -1910,6 +2026,49 @@ export function CallProvider({ socket, children }) {
       }
     };
 
+    const processPendingPushCall = () => {
+      const pending = pendingPushCallRef.current;
+      if (!pending?.callId || !socket?.connected) return;
+      pendingPushCallRef.current = null;
+      const { callId, action, callerId, callerName, callerAvatar, callType } = pending;
+      if (stateRef.current.status !== "idle") return;
+
+      socket.emit("call:get-state", { callId }, (res) => {
+        if (!res?.ok || res.callState?.state !== "ringing") return;
+        const st = res.callState;
+        if (action === "call-decline") {
+          socket.emit("call:reject", { callId, reason: "rejected" });
+          return;
+        }
+        setCall({
+          ...initialState,
+          status: "ringing",
+          callId,
+          peer: {
+            id: st.callerId || callerId || "",
+            name: st.callerName || callerName || "Incoming call",
+            avatar: st.callerAvatar || callerAvatar || "",
+          },
+          type: st.type || callType || "audio",
+          direction: "incoming",
+        });
+        if (action === "call-answer") {
+          setTimeout(() => {
+            void acceptCallRef.current?.();
+          }, 0);
+        }
+      });
+    };
+
+    const onPushCallAction = (event) => {
+      const detail = event?.detail;
+      if (!detail?.callId) return;
+      pendingPushCallRef.current = detail;
+      if (socket.connected) {
+        processPendingPushCall();
+      }
+    };
+
     const onSocketConnect = () => {
       const currentCallId = stateRef.current.callId;
       if (
@@ -1922,6 +2081,8 @@ export function CallProvider({ socket, children }) {
             onState(res.callState);
           }
         });
+      } else {
+        processPendingPushCall();
       }
     };
 
@@ -1942,19 +2103,19 @@ export function CallProvider({ socket, children }) {
           ? CALLING_DISABLED_MESSAGE
           : endedByType === "admin" || reason === "terminated-by-admin"
             ? "Call ended by administrator"
-            : status === "rejected"
-              ? reason === "busy"
-                ? "User is busy"
-                : reason === "declined-with-message"
+            : status === "busy" || reason === "busy"
+              ? "User is busy"
+              : status === "rejected"
+                ? reason === "declined-with-message"
                   ? "Call declined with message"
                   : "Call declined"
-              : status === "missed"
-                ? "No answer"
-                : status === "failed" || reason === "network-timeout"
-                  ? "Network disconnected"
-                  : reason === "disconnected"
-                    ? "Call disconnected"
-                    : "";
+                : status === "missed"
+                  ? "No answer"
+                  : status === "failed" || reason === "network-timeout"
+                    ? "Network disconnected"
+                    : reason === "disconnected"
+                      ? "Call disconnected"
+                      : "";
       cleanup(msg);
     };
 
@@ -2029,8 +2190,17 @@ export function CallProvider({ socket, children }) {
     socket.on("call:caption", onCaption);
     socket.on("call:screenshare", onScreenshare);
     socket.on("connect", onSocketConnect);
+    if (typeof window !== "undefined") {
+      window.addEventListener("chatty:push-call-action", onPushCallAction);
+      if (pendingPushCallRef.current && socket.connected) {
+        processPendingPushCall();
+      }
+    }
 
     return () => {
+      if (typeof window !== "undefined") {
+        window.removeEventListener("chatty:push-call-action", onPushCallAction);
+      }
       socket.off("call:incoming", onIncoming);
       socket.off("call:waiting", onWaiting);
       socket.off("call:accepted", onAccepted);
@@ -2048,8 +2218,11 @@ export function CallProvider({ socket, children }) {
       socket.off("call:caption", onCaption);
       socket.off("call:screenshare", onScreenshare);
       socket.off("connect", onSocketConnect);
+      if (acceptedHandlerRef.current === onAccepted) {
+        acceptedHandlerRef.current = null;
+      }
     };
-  }, [socket, createPeer, flushIce, setCall, cleanup, waitingCall, authUserId]);
+  }, [socket, createPeer, flushIce, setCall, cleanup, waitingCall, authUserId, armConnectTimeout]);
 
   const callsEnabled = usePlatformConfigStore(
     (s) => s.config?.callsEnabled ?? null,
@@ -2096,13 +2269,12 @@ export function CallProvider({ socket, children }) {
   }, [socket, state.callId, state.status]);
 
   // Synchronize ringtone audio lifecycle
+  const { status: ringtoneStatus, direction: ringtoneDirection, silenced: ringtoneSilenced } = state;
   useEffect(() => {
-    const { status, direction, silenced } = state;
-
-    if (status === "calling" && direction === "outgoing") {
-      soundService.playCalling();
-    } else if (status === "ringing" && direction === "incoming" && !silenced) {
-      soundService.playReceiving();
+    if (ringtoneStatus === "calling" && ringtoneDirection === "outgoing") {
+      void soundService.playCalling();
+    } else if (ringtoneStatus === "ringing" && ringtoneDirection === "incoming" && !ringtoneSilenced) {
+      void soundService.playReceiving();
     } else {
       soundService.stopAllCallSounds();
     }
@@ -2110,7 +2282,7 @@ export function CallProvider({ socket, children }) {
     return () => {
       soundService.stopAllCallSounds();
     };
-  }, [state]);
+  }, [ringtoneStatus, ringtoneDirection, ringtoneSilenced]);
 
   // Toast / error clearing
   useEffect(() => {
